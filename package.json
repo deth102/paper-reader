@@ -1,0 +1,21 @@
+{
+  "name": "paper-reader",
+  "private": true,
+  "type": "module",
+  "description": "Trợ lý AI đọc báo khoa học: phần mềm đọc báo Paper Reader (chạy bằng Claude Code), bản desktop và lõi dùng chung",
+  "scripts": {
+    "reader": "pnpm -F paper-reader-app build && pnpm -F paper-reader-app start",
+    "reader:start": "pnpm -F paper-reader-app start",
+    "reader:build": "pnpm -F paper-reader-app build",
+    "reader:e2e": "pnpm -F paper-reader-app e2e",
+    "desktop": "pnpm -F paper-reader-app build && pnpm -F paper-reader-desktop start",
+    "desktop:pack": "pnpm -F paper-reader-desktop run pack",
+    "desktop:dist": "pnpm -F paper-reader-desktop run dist",
+    "desktop:e2e": "pnpm -F paper-reader-desktop run e2e",
+    "test": "pnpm -F @paper-reader/core test && pnpm -F paper-reader-app test && pnpm -F paper-reader-desktop test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  }
+}

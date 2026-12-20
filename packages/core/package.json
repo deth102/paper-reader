@@ -1,0 +1,19 @@
+{
+  "name": "@paper-reader/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lõi dùng chung của Paper Reader: lời nhắc (prompt) cho Claude và hiển thị trích dẫn số trang",
+  "exports": {
+    "./prompts": "./src/prompts.ts",
+    "./citations": "./src/citations.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "latest",
+    "vitest": "latest"
+  }
+}

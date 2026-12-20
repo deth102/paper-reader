@@ -1,0 +1,37 @@
+{
+  "name": "paper-reader-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Phần mềm đọc báo khoa học: xem PDF, bôi màu, ghi chú, trợ lý AI chạy bằng Claude Code trên máy",
+  "scripts": {
+    "assets": "node scripts/copy-pdfjs-assets.mjs",
+    "build": "node scripts/copy-pdfjs-assets.mjs && vite build",
+    "start": "node server/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p web/tsconfig.json && tsc -p server/tsconfig.json",
+    "e2e": "node e2e/run.mjs"
+  },
+  "dependencies": {
+    "@fontsource/be-vietnam-pro": "^5.3.1",
+    "@paper-reader/core": "workspace:*",
+    "d3-force": "^3.0.1",
+    "dompurify": "^3.5.1",
+    "graphology": "^0.26.0",
+    "graphology-communities-louvain": "^2.0.2",
+    "katex": "^0.19.1",
+    "marked": "^18.4.2",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^26.6.12",
+    "graphology-types": "^0.24.8",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

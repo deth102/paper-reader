@@ -1,0 +1,434 @@
+/*
+ * Tab "Đồ thị" ở thanh bên trình đọc: đồ thị nhỏ của bài (tự dựng sau câu trả lời đầu tiên),
+ * chủ đề, danh sách khái niệm và quan hệ, dựng lại hoặc xóa.
+ */
+import { useEffect, useRef, useState } from "preact/hooks";
+import {
+  CONCEPT_KIND_LABELS,
+  CONCEPT_KINDS,
+  effectiveTopics,
+  type GraphConcept,
+  type GraphSource,
+  normalizeKey,
+  PAPER_NODE,
+  type PaperGraph,
+  type PaperGraphInfo,
+  RELATION_LABELS,
+} from "../../../shared/graph.ts";
+import { shortModelName } from "../../../shared/types.ts";
+import { api } from "../api.ts";
+import { kindColor } from "../graph/colors.ts";
+import { MiniGraph } from "../graph/MiniGraph.tsx";
+import { graphModelSetting, type PaperGraphState } from "../graph/paperGraph.ts";
+import { Icon } from "../Icon.tsx";
+import { appStatus, showToast, useStore, useSubscribe } from "../store.ts";
+import { EmptyState, InlineConfirm, Spinner } from "../ui.tsx";
+import { openGraph, openSettings } from "../workspace.ts";
+import type { ChatController } from "./chat.ts";
+
+function PageChips({ pages, onGoToPage }: { pages: number[]; onGoToPage: (page: number) => void }) {
+  if (!pages.length) return null;
+  return (
+    <>
+      {pages.map((p) => (
+        <button key={p} class="pr-cite" title={`Tới trang ${p}`} onClick={() => onGoToPage(p)}>
+          tr. {p}
+        </button>
+      ))}
+    </>
+  );
+}
+
+function TopicEditor({ info, paperId, onChange }: { info: PaperGraphInfo; paperId: string; onChange: (next: PaperGraphInfo) => void }) {
+  const graph = info.graph!;
+  const topics = effectiveTopics(graph);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const save = async (next: string[] | null) => {
+    setSaving(true);
+    try {
+      onChange(await api.setGraphTopics(paperId, next));
+    } catch (error) {
+      showToast((error as Error).message, { kind: "error" });
+    } finally {
+      setSaving(false);
+    }
+  };
+  const add = () => {
+    const label = draft.trim();
+    if (!label) return;
+    // Gõ gần giống một chủ đề đã có thì dùng đúng tên đó, để các bài gom về cùng một cụm.
+    const known = info.knownTopics.find((t) => normalizeKey(t) === normalizeKey(label));
+    setDraft("");
+    void save([...topics, known ?? label]);
+  };
+
+  return (
+    <div class="gp-topics">
+      {topics.map((t) => (
+        <span key={t} class="topic">
+          {t}
+          <button class="topic-x" title="Bỏ chủ đề này" aria-label={`Bỏ chủ đề ${t}`} disabled={saving} onClick={() => void save(topics.filter((x) => x !== t))}>
+            <Icon name="x" size={12} />
+          </button>
+        </span>
+      ))}
+      {!topics.length && <span class="gp-muted">Chưa thuộc chủ đề nào.</span>}
+      <input
+        class="gp-topic-input"
+        list={`gp-known-topics-${paperId}`}
+        placeholder="Thêm chủ đề…"
+        aria-label="Thêm chủ đề"
+        value={draft}
+        disabled={saving}
+        onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") add();
+          if (e.key === "Escape") setDraft("");
+        }}
+        onBlur={add}
+      />
+      <datalist id={`gp-known-topics-${paperId}`}>
+        {info.knownTopics
+          .filter((t) => !topics.some((x) => normalizeKey(x) === normalizeKey(t)))
+          .map((t) => (
+            <option key={t} value={t} />
+          ))}
+      </datalist>
+      {graph.userTopics && (
+        <button class="link gp-small" disabled={saving} onClick={() => void save(null)} title={`AI gợi ý: ${graph.topics.join(", ") || "(không có)"}`}>
+          Dùng chủ đề AI gợi ý
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ConceptList({ graph, onGoToPage }: { graph: PaperGraph; onGoToPage: (page: number) => void }) {
+  return (
+    <div class="gp-concepts">
+      {CONCEPT_KINDS.map((kind) => {
+        const list = graph.concepts.filter((c) => c.kind === kind);
+        if (!list.length) return null;
+        return (
+          <div key={kind} class="gp-kind">
+            <div class="gp-kind-title">
+              <span class="kind-dot" style={{ "--c": kindColor(kind) }} />
+              {CONCEPT_KIND_LABELS[kind]} <span class="gp-muted">{list.length}</span>
+            </div>
+            {list.map((c) => (
+              <div key={c.id} class="gp-concept" data-concept={c.id}>
+                <div class="gp-concept-head">
+                  <span class="gp-concept-name">{c.label}</span>
+                  {c.aliases.length > 0 && <span class="gp-muted"> ({c.aliases.join(", ")})</span>} <PageChips pages={c.pages} onGoToPage={onGoToPage} />
+                </div>
+                {c.definition && <div class="gp-concept-def">{c.definition}</div>}
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function RelationList({ graph, onGoToPage }: { graph: PaperGraph; onGoToPage: (page: number) => void }) {
+  const byId = new Map<string, GraphConcept>(graph.concepts.map((c) => [c.id, c]));
+  const name = (id: string) => (id === PAPER_NODE ? "Bài này" : (byId.get(id)?.label ?? id));
+  return (
+    <ul class="gp-relations">
+      {graph.relations.map((r, i) => (
+        <li key={i} class={r.confidence === "INFERRED" ? "is-inferred" : ""} title={r.confidence === "INFERRED" ? "Suy ra (bài không viết thẳng ra)" : "Bài viết rõ"}>
+          <span class="gp-rel-node">{name(r.source)}</span> <span class="gp-rel-label">{RELATION_LABELS[r.relation]}</span>{" "}
+          <span class="gp-rel-node">{name(r.target)}</span>
+          {r.note && <span class="gp-muted"> — {r.note}</span>} <PageChips pages={r.pages} onGoToPage={onGoToPage} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Chọn nguồn dựng đồ thị và nút dựng. */
+function BuildForm({
+  paperId,
+  info,
+  chatBusy,
+  rebuild,
+  onBuilt,
+  onCancel,
+}: {
+  paperId: string;
+  info: PaperGraphInfo;
+  chatBusy: boolean;
+  rebuild: boolean;
+  onBuilt: (next: PaperGraphInfo) => void;
+  onCancel?: () => void;
+}) {
+  const [source, setSource] = useState<GraphSource>(info.hasNotes && !info.hasSession ? "notes" : "pdf");
+  const [sending, setSending] = useState(false);
+  const model = graphModelSetting();
+  // Máy chủ chỉ rẽ nhánh phiên hỏi đáp khi cùng model với trợ lý; khác model thì mở phiên tạm gửi PDF.
+  const reusesSession = info.hasSession && model === (appStatus.get()?.settings.model ?? "");
+  const pdfBlocked = source === "pdf" && chatBusy;
+
+  const build = async () => {
+    setSending(true);
+    try {
+      onBuilt(await api.buildGraph(paperId, source, model));
+    } catch (error) {
+      showToast((error as Error).message, { kind: "error", timeout: 7000 });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div class="gp-build">
+      <div class="gp-sources" role="radiogroup" aria-label="Dựng đồ thị từ">
+        <label class={`gp-source${source === "pdf" ? " is-checked" : ""}`}>
+          <input type="radio" name="gp-source" checked={source === "pdf"} onChange={() => setSource("pdf")} />
+          <span>
+            <span class="gp-source-title">Đọc cả bài</span>
+            <span class="gp-source-help">
+              {reusesSession
+                ? "Dùng lại phiên hỏi đáp của bài (Claude đã đọc), không chen vào lịch sử chat."
+                : "Claude đọc PDF trong một phiên tạm, không chen vào lịch sử chat."}
+            </span>
+          </span>
+        </label>
+        <label class={`gp-source${source === "notes" ? " is-checked" : ""}${info.hasNotes ? "" : " is-disabled"}`}>
+          <input type="radio" name="gp-source" checked={source === "notes"} disabled={!info.hasNotes} onChange={() => setSource("notes")} />
+          <span>
+            <span class="gp-source-title">Từ tóm tắt, hỏi đáp và đoạn đã đánh dấu</span>
+            <span class="gp-source-help">{info.hasNotes ? "Không gửi lại PDF, rất ít hạn mức." : "Bài này chưa có tóm tắt hay hỏi đáp nào."}</span>
+          </span>
+        </label>
+      </div>
+      <div class="gp-build-actions">
+        <button
+          class="btn is-primary"
+          disabled={sending || pdfBlocked}
+          title={pdfBlocked ? "Trợ lý đang trả lời; đợi xong rồi dựng đồ thị từ cả bài." : undefined}
+          onClick={() => void build()}
+        >
+          {sending ? <Spinner /> : <Icon name="waypoints" size={16} />} {rebuild ? "Dựng lại" : "Dựng ngay"}
+        </button>
+        {onCancel && (
+          <button class="btn" onClick={onCancel}>
+            Thôi
+          </button>
+        )}
+        <span class="gp-model">
+          bằng {shortModelName(model) || "model mặc định"} ·{" "}
+          <button class="link" onClick={openSettings}>
+            đổi trong Cài đặt
+          </button>
+        </span>
+      </div>
+      {pdfBlocked && <p class="gp-note">Trợ lý đang trả lời. Đợi xong rồi dựng từ cả bài, hoặc chọn dựng từ ghi chú.</p>}
+    </div>
+  );
+}
+
+export function GraphPanel({
+  paperId,
+  title,
+  chat,
+  graph: graphState,
+  onGoToPage,
+}: {
+  paperId: string;
+  title: string;
+  chat: ChatController;
+  /** Trạng thái đồ thị của bài, do trình đọc giữ (thanh tab cũng dùng để hiện số khái niệm). */
+  graph: PaperGraphState;
+  onGoToPage: (page: number) => void;
+}) {
+  useSubscribe(chat);
+  const status = useStore(appStatus);
+  const { info, error, set, reload } = graphState;
+  const [rebuildOpen, setRebuildOpen] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [showRelations, setShowRelations] = useState(false);
+  const previousState = useRef<string>("idle");
+
+  const jobState = info?.job.state ?? "idle";
+  const working = jobState === "queued" || jobState === "running";
+
+  useEffect(() => {
+    const before = previousState.current;
+    previousState.current = jobState;
+    if ((before === "queued" || before === "running") && jobState === "idle" && info?.graph) {
+      showToast(`Đồ thị nhỏ đã xong: ${info.graph.concepts.length} khái niệm, ${info.graph.relations.length} quan hệ.`);
+      setRebuildOpen(false);
+    }
+  }, [jobState]);
+
+  if (error && !info) {
+    return (
+      <div class="gp">
+        <EmptyState
+          compact
+          icon="circle-exclamation-point"
+          title="Không tải được đồ thị"
+          actions={
+            <button class="btn is-small" onClick={reload}>
+              <Icon name="rotate-ccw" size={14} /> Thử lại
+            </button>
+          }
+        >
+          {error}
+        </EmptyState>
+      </div>
+    );
+  }
+  if (!info) {
+    return (
+      <div class="gp gp-loading">
+        <Spinner label="Đang tải đồ thị" />
+      </div>
+    );
+  }
+
+  const graph = info.graph;
+  const autoGraph = status?.settings.autoGraph ?? true;
+
+  const cancel = async () => {
+    try {
+      set(await api.cancelGraph(paperId));
+    } catch (e) {
+      showToast((e as Error).message, { kind: "error" });
+    }
+  };
+  const remove = async () => {
+    try {
+      set(await api.removeGraph(paperId));
+      setConfirmRemove(false);
+    } catch (e) {
+      showToast((e as Error).message, { kind: "error" });
+    }
+  };
+
+  const jobBanner = working ? (
+    <div class="gp-job" role="status">
+      <Spinner />
+      <span class="gp-job-text">{jobState === "queued" ? "Đang chờ tới lượt dựng đồ thị nhỏ…" : "Claude đang trích các khái niệm của bài…"}</span>
+      <button class="btn is-small" onClick={() => void cancel()}>
+        Hủy
+      </button>
+    </div>
+  ) : jobState === "error" ? (
+    <div class="gp-job is-error" role="alert">
+      <Icon name="triangle-exclamation-point" size={16} />
+      <span class="gp-job-text">{info.job.message ?? "Chưa dựng được đồ thị nhỏ."}</span>
+    </div>
+  ) : null;
+
+  if (!graph) {
+    return (
+      <div class="gp">
+        {jobBanner}
+        {!working && (
+          <>
+            <EmptyState compact icon="waypoints" title={jobState === "error" ? "Dựng lại đồ thị nhỏ" : "Chưa có đồ thị nhỏ"}>
+              {jobState === "error" ? (
+                "Lần dựng trước bị lỗi và không tự thử lại. Chọn nguồn rồi bấm Dựng ngay."
+              ) : autoGraph ? (
+                <>
+                  Đồ thị nhỏ <b>tự dựng sau câu trả lời đầu tiên</b> khi bạn hỏi về bài này. Muốn có ngay thì bấm Dựng ngay.
+                </>
+              ) : (
+                <>
+                  Tự dựng đồ thị đang tắt trong{" "}
+                  <button class="link" onClick={openSettings}>
+                    Cài đặt
+                  </button>
+                  . Bấm Dựng ngay để Claude trích các khái niệm chính của bài.
+                </>
+              )}
+            </EmptyState>
+            <BuildForm paperId={paperId} info={info} chatBusy={chat.busy} rebuild={false} onBuilt={set} />
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div class="gp">
+      {jobBanner}
+      <button class="gp-mini" onClick={() => openGraph({ kind: "paper", id: paperId }, "details")} title="Mở trong màn hình Đồ thị">
+        <MiniGraph graph={graph} title={title} />
+      </button>
+      <div class="gp-cap">
+        <span>
+          {graph.concepts.length} khái niệm · {graph.relations.length} quan hệ
+        </span>
+        <button class="link" onClick={() => openGraph({ kind: "paper", id: paperId }, "details")}>
+          <Icon name="maximize" size={14} /> Xem trong màn hình Đồ thị
+        </button>
+      </div>
+      {graph.oneLiner && <p class="gp-oneliner">{graph.oneLiner}</p>}
+
+      <section class="gp-section">
+        <h3 class="gp-section-title">Chủ đề</h3>
+        <TopicEditor info={info} paperId={paperId} onChange={set} />
+      </section>
+
+      <section class="gp-section">
+        <h3 class="gp-section-title">
+          Khái niệm <span class="gp-muted">{graph.concepts.length}</span>
+        </h3>
+        <ConceptList graph={graph} onGoToPage={onGoToPage} />
+      </section>
+
+      <section class="gp-section">
+        <h3 class="gp-section-title">
+          <button class="gp-toggle" aria-expanded={showRelations} onClick={() => setShowRelations(!showRelations)}>
+            <Icon name={showRelations ? "chevron-down" : "chevron-right"} size={15} /> Quan hệ <span class="gp-muted">{graph.relations.length}</span>
+          </button>
+        </h3>
+        {showRelations && <RelationList graph={graph} onGoToPage={onGoToPage} />}
+      </section>
+
+      <div class="gp-foot">
+        <span class="gp-muted">
+          Dựng {graph.source === "notes" ? "từ ghi chú đã lưu" : "từ cả bài"}
+          {graph.model ? ` bằng ${shortModelName(graph.model)}` : ""}, {new Date(graph.builtAt).toLocaleString("vi-VN")}.
+        </span>
+        {!working && !rebuildOpen && !confirmRemove && (
+          <span class="gp-foot-actions">
+            <button class="btn is-small" onClick={() => setRebuildOpen(true)}>
+              <Icon name="refresh-cw" size={14} /> Dựng lại…
+            </button>
+            <button class="btn is-small is-danger" onClick={() => setConfirmRemove(true)}>
+              <Icon name="trash" size={14} /> Xóa đồ thị
+            </button>
+          </span>
+        )}
+      </div>
+      {rebuildOpen && !working && (
+        <BuildForm
+          paperId={paperId}
+          info={info}
+          chatBusy={chat.busy}
+          rebuild
+          onBuilt={(next) => {
+            set(next);
+            setRebuildOpen(false);
+          }}
+          onCancel={() => setRebuildOpen(false)}
+        />
+      )}
+      {confirmRemove && (
+        <InlineConfirm
+          message="Xóa đồ thị nhỏ của bài này? Tóm tắt, hỏi đáp và chú thích vẫn giữ nguyên."
+          confirmLabel="Xóa đồ thị"
+          onConfirm={() => void remove()}
+          onCancel={() => setConfirmRemove(false)}
+        />
+      )}
+    </div>
+  );
+}

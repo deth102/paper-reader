@@ -1,0 +1,36 @@
+# Đóng gói Paper Reader bản desktop cho Windows (bộ cài NSIS cho người dùng hiện tại, không cần quyền admin).
+# Mã chạy (Electron + máy chủ đọc báo) đã được esbuild gộp vào dist/main.cjs, nên không cần node_modules.
+appId: com.paperreader.desktop
+productName: Paper Reader
+copyright: Paper Reader
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/main.cjs
+  - package.json
+extraResources:
+  # Giao diện đã build (vite) của apps/reader, để ngoài app.asar cho máy chủ đọc thẳng.
+  - from: ../reader/dist
+    to: web
+asar: true
+npmRebuild: false
+electronLanguages:
+  - en-US
+  - vi
+# Link paper-reader://open/<id> (mở một bài trong tab): bộ cài tự đăng ký (xem build/installer.nsh).
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+nsis:
+  oneClick: true
+  perMachine: false
+  runAfterFinish: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Paper Reader
+  deleteAppDataOnUninstall: false
+  artifactName: Paper-Reader-Setup-${version}.${ext}
