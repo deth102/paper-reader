@@ -129,19 +129,29 @@ export function renderAnswer(
   return { markdown, citations };
 }
 
+/** Chữ trong nhãn trích dẫn. Mặc định tiếng Việt (cũng là chữ gửi cho AI); giao diện tiếng Anh truyền bản đã dịch. */
+export interface CitationWords {
+  /** Viết tắt của "trang", ví dụ "tr." hoặc "p.". */
+  page: string;
+  /** Nhãn khi trích dẫn không có số trang. */
+  quote: string;
+}
+
+export const VI_CITATION_WORDS: CitationWords = { page: "tr.", quote: "trích" };
+
 /** Nhãn ngắn cho chip trích dẫn, ví dụ "tr. 5" hoặc "tr. 5–6". */
-export function citationLabel(ref: CitationRef): string {
-  if (ref.startPage === undefined) return "trích";
+export function citationLabel(ref: CitationRef, words: CitationWords = VI_CITATION_WORDS): string {
+  if (ref.startPage === undefined) return words.quote;
   if (ref.endPage !== undefined && ref.endPage !== ref.startPage) {
-    return `tr. ${ref.startPage}–${ref.endPage}`;
+    return `${words.page} ${ref.startPage}–${ref.endPage}`;
   }
-  return `tr. ${ref.startPage}`;
+  return `${words.page} ${ref.startPage}`;
 }
 
 /** Thay marker bằng chữ thường, ví dụ "(tr. 5)" — dùng khi xuất note. */
-export function replaceMarkersWithText(rendered: RenderedAnswer): string {
+export function replaceMarkersWithText(rendered: RenderedAnswer, words: CitationWords = VI_CITATION_WORDS): string {
   return rendered.markdown.replace(CITATION_MARKER_RE, (_m, i: string) => {
     const ref = rendered.citations[Number(i)];
-    return ref ? ` (${citationLabel(ref)})` : "";
+    return ref ? ` (${citationLabel(ref, words)})` : "";
   });
 }

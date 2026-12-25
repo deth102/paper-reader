@@ -1,5 +1,5 @@
 /*
- * Hiển thị câu trả lời của Claude: Markdown + công thức (KaTeX) + chip số trang.
+ * Hiển thị câu trả lời của AI (Claude hoặc Codex): Markdown + công thức (KaTeX) + chip số trang.
  * HTML thô trong câu trả lời bị escape thành chữ, và kết quả luôn qua DOMPurify.
  */
 import DOMPurify from "dompurify";
@@ -12,7 +12,8 @@ import {
   citationLabel,
   renderAnswer,
 } from "@paper-reader/core/citations";
-import { answerToMarkdown, renderOptions } from "../../../shared/notes.ts";
+import { t } from "../../../shared/i18n.ts";
+import { answerToMarkdown as notesToMarkdown, renderOptions, uiCitationWords } from "../../../shared/notes.ts";
 import { iconSvg } from "../Icon.tsx";
 import { splitPaperRefs } from "../../../shared/paperRefs.ts";
 import type { AnswerBlock, DocMode } from "../../../shared/types.ts";
@@ -96,7 +97,18 @@ export interface RenderedHtml {
   citations: CitationRef[];
 }
 
-export { answerToMarkdown, renderOptions };
+export { renderOptions };
+
+/** Markdown thuần của câu trả lời (chép, lưu vào ghi chú), nhãn trích dẫn theo ngôn ngữ giao diện. */
+export function answerToMarkdown(blocks: readonly AnswerBlock[], docMode?: DocMode): string {
+  return notesToMarkdown(blocks, docMode, uiCitationWords());
+}
+
+/** Nhãn chip trang, ví dụ "tr. 5" hay "tr. 5–6". */
+function pagesLabel(start: number, end: number): string {
+  const page = t("tr.");
+  return end !== start ? `${page} ${start}–${end}` : `${page} ${start}`;
+}
 
 /** Câu trả lời → HTML an toàn; trích dẫn được giữ dạng marker để `decorateAnswer` thay bằng chip. */
 export function renderAnswerHtml(blocks: readonly AnswerBlock[], docMode?: DocMode): RenderedHtml {
@@ -162,14 +174,14 @@ export function decorateAnswer(root: HTMLElement, citations: CitationRef[]): voi
         // Nhiều trích dẫn liền nhau cùng trang chỉ hiện một chip.
         if (key === lastPageChip) continue;
         lastPageChip = key;
-        fragment.append(makeChip(doc, ref.startPage, citationLabel(ref), ref.citedText, Number(match[1])));
+        fragment.append(makeChip(doc, ref.startPage, citationLabel(ref, uiCitationWords()), ref.citedText, Number(match[1])));
       } else {
         const start = Number(match[2]);
         const end = match[3] ? Number(match[3]) : start;
         const key = `${start}-${end}`;
         if (key === lastPageChip) continue;
         lastPageChip = key;
-        fragment.append(makeChip(doc, start, end !== start ? `tr. ${start}–${end}` : `tr. ${start}`));
+        fragment.append(makeChip(doc, start, pagesLabel(start, end)));
       }
     }
     if (last === 0) continue;
@@ -213,10 +225,10 @@ export function decoratePaperRefs(root: HTMLElement, titles: ReadonlyMap<string,
       chip.dataset.paper = id;
       if (page) chip.dataset.page = String(page);
       const short = title.length > 40 ? `${title.slice(0, 38).trimEnd()}…` : title;
-      const pages = page ? `, tr. ${page}${endPage ? `–${endPage}` : ""}` : "";
+      const pages = page ? `, ${pagesLabel(page, endPage ?? page)}` : "";
       chip.insertAdjacentHTML("afterbegin", iconSvg("file-text", 12));
       chip.append(document.createTextNode(` ${short}${pages}`));
-      chip.title = `${title}${page ? ` (trang ${page})` : ""} — bấm để mở bài`;
+      chip.title = page ? t("{title} (trang {page}) — bấm để mở bài", { title, page }) : t("{title} — bấm để mở bài", { title });
       fragment.append(chip);
       afterChip = true;
     }

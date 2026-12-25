@@ -158,10 +158,10 @@ Còn lại là giấy (trắng, ngà) và mực (đen ấm, xám ấm).
 
 Đây là app để làm việc, nên bố cục theo lối quen thuộc của công cụ đọc báo: cột icon, thanh tab, cây thư mục, bảng sắp xếp được, khung trợ lý bên phải. Cá tính nằm ở bảng màu, ở phông Be Vietnam Pro, ở độ dày đặc vừa phải và ở cột vàng, không nằm ở bố cục lạ mắt. Hướng này là hướng A trong bốn bản phác thảo ở `.impeccable/mocks/decision/`, do người dùng chọn.
 
-Đã loại hẳn: theme tối (trang PDF luôn nền trắng, app chỉ có một theme sáng), gradient, kính mờ, emoji làm icon, hộp `confirm()` hay `alert()` của trình duyệt.
+Đã loại hẳn: gradient, kính mờ, emoji làm icon, hộp `confirm()` hay `alert()` của trình duyệt.
 
 **Key Characteristics:**
-- Giấy và mực, một màu nhấn duy nhất là vàng dạ quang.
+- Giấy và mực, một màu nhấn duy nhất: mặc định là vàng dạ quang, đổi được ở Cài đặt → Giao diện.
 - Phẳng: bóng đổ chỉ dành cho lớp nổi tạm thời (menu, popup, toast).
 - Dày đặc vừa phải: chữ thao tác 13px, không chữ nào nhỏ hơn 11px.
 - Icon Lucide nét 1.75, cùng cỡ trong một hàng.
@@ -170,13 +170,15 @@ Còn lại là giấy (trắng, ngà) và mực (đen ấm, xám ấm).
 
 Nền trắng và ngà ấm, chữ mực ấm, một màu vàng. Màu trạng thái (đỏ, vàng cam, xanh lá) chỉ dùng cho thông báo.
 
+Mục này tả theme Sáng (mặc định). Các theme khác và các màu nhấn ở mục [Themes và màu nhấn](#themes-và-màu-nhấn).
+
 ### Primary
 - **Vàng dạ quang** (`rail-bg`): nền cột icon, chữ và icon nhấn trên nền mực (nút đang chọn ở cột icon, toast), điểm đang chọn trên đồ thị.
 - **Vàng chọn** (`sel`, viền `sel-line`): dòng đang chọn trong bảng bài, chip trích dẫn `tr. N`, chip tên bài trong câu trả lời.
 
 ### Neutral
 - **Giấy trắng** (`canvas`): vùng nội dung, tab đang mở, menu, ô nhập.
-- **Giấy ngà** (`panel`): cột cây thư mục, thanh tab, khung xác nhận, ô hiện đường dẫn.
+- **Khung giấy** (`panel`): cột cây thư mục, thanh tab, khung xác nhận, ô hiện đường dẫn.
 - **Bàn đọc** (`viewer-bg`): nền phía sau trang PDF.
 - **Mực** (`text`): chữ chính, nút chính, viền focus, điểm bài trên đồ thị.
 - **Mực nhạt** (`text-2`, `text-3`): chữ phụ và nhãn, đều đạt tỉ lệ tương phản ≥ 4,5:1 trên cả `canvas` lẫn `panel`.
@@ -192,11 +194,73 @@ Nền trắng và ngà ấm, chữ mực ấm, một màu vàng. Màu trạng th
 - **Cờ thư mục:** dùng sáu màu sáng đầu bảng (`FOLDER_PALETTE` trong `apps/reader/web/src/library/libraryStore.ts`). Bài chưa xếp thư mục dùng màu `graph-edge`.
 
 ### Named Rules
-**The One Highlighter Rule.** Vàng dạ quang là màu nhấn duy nhất. Ngoài cột icon mà một màn hình có hơn ba chỗ vàng thì đang có chỗ lạm dụng.
+**The One Highlighter Rule.** Màu nhấn (mặc định vàng dạ quang) là màu nhấn duy nhất. Ngoài cột icon mà một màn hình có hơn ba chỗ màu nhấn thì đang có chỗ lạm dụng.
 
-**The Ink Button Rule.** Nút chính là nút mực: nền `text`, chữ trắng. Không làm nút vàng, vì vàng đã dành cho việc đánh dấu.
+**The Ink Button Rule.** Nút chính là nút mực: nền `text`, chữ trắng (theme Tối đảo lại: nút mực sáng, chữ tối). Không làm nút màu nhấn, vì màu nhấn đã dành cho việc đánh dấu.
 
-**The No Yellow Text Rule.** Không đặt chữ vàng trên nền sáng, vì tỉ lệ tương phản dưới 2:1. Chữ vàng chỉ đặt trên nền mực.
+**The No Yellow Text Rule.** Không đặt chữ màu nhấn trên nền sáng: chữ vàng trên nền trắng có tỉ lệ tương phản dưới 2:1. Chữ màu nhấn chỉ đặt trên nền mực.
+
+## Themes và màu nhấn
+
+Chọn ở **Cài đặt → Giao diện**. Cài đặt lưu trên máy tính nên áp dụng chung cho bản trình duyệt, bản desktop và iPad. Mặc định là theme Sáng, màu vàng: trông y như trước khi có theme.
+
+**Cách hoạt động**
+- `<html>` mang `data-theme`, `data-accent` và `data-page-tone` (`apps/reader/web/src/theme.ts`).
+- `:root` của `styles.css` là theme Sáng. Mỗi theme khác là một khối `:root[data-theme="…"]` chỉ đổi giá trị của các biến theo vai trò (`canvas`, `panel`, `text`, `line`, `pop`…), không đổi kiểu của từng thành phần.
+- Mỗi màu nhấn là một khối `:root[data-accent="…"]` khai báo 9 giá trị gốc `--hl*`: màu dạ quang, bản đậm, nền chọn nhạt và tối, viền chọn… Từng theme ánh xạ chúng vào `rail-bg`, `sel`, `sel-line`, `rail-active-fg`.
+- Theme Tối dùng `color-scheme: dark`, các theme còn lại dùng `light`, để ô chọn và thanh cuộn của trình duyệt đổi theo.
+- Đoạn script trong `<head>` của `apps/reader/web/index.html` đọc bản lưu `pr-appearance` trong `localStorage` và đặt các thuộc tính trước khi mã của app chạy, nên mở app ở theme Tối không nháy trắng.
+- Màu thanh trạng thái iPad (`THEME_COLOR` trong `apps/reader/shared/types.ts`, chép lại trong `<head>` của `web/index.html`) bằng `tabs-bg` của theme. Nền cửa sổ bản desktop (`WINDOW_BG` trong `apps/desktop/src/main.ts`) bằng `canvas`. Bản desktop đặt thêm `nativeTheme.themeSource` để thanh tiêu đề, menu và thanh cuộn đổi theo.
+- Đồ thị vẽ bằng canvas nên đọc màu từ biến CSS lúc vẽ (`cssColor()`) và vẽ lại khi có sự kiện `pr-themechange`. Màu loại khái niệm và màu cờ thư mục giữ nguyên ở mọi theme.
+
+**Từng theme**
+- **Sáng:** giấy trắng, ngà, mực ấm, như mục Colors.
+- **Tối:** thiết kế riêng, không đảo màu theme Sáng.
+  - Nền đen ấm `#1b1a18`, khung bên `#23221f`, chữ trắng ngà `#edebe5`.
+  - Bề mặt nổi (menu, popup) sáng hơn nền và có viền mảnh.
+  - Nút chính là nút "mực sáng": nền sáng, chữ tối.
+  - Cột icon dùng bản đậm của màu nhấn (`--hl-strong`) cho đỡ chói.
+- **Giấy ngà:** nền giấy `#fbf6ea`, khung bên `#f3ebd9`, chữ nâu mực `#3b2f20`, đường kẻ ấm.
+- **Tương phản cao:**
+  - Nền trắng, chữ đen tuyền (≥ 7:1); đường kẻ và viền nút ≥ 3:1.
+  - Vòng focus 3px.
+  - Dòng đang chọn có thêm viền đậm, không chỉ dựa vào màu.
+  - Trang PDF có viền.
+
+**Trang PDF.** Ở mọi theme, trang mặc định là giấy trắng.
+- Theme Tối có công tắc **Làm tối trang PDF**, mặc định tắt. Nó đặt `filter: invert(0.88) hue-rotate(180deg)` lên trang: giữ được sắc màu, không đen tuyền hay trắng tuyền. Hình màu trong bài cũng bị đổi màu, nên ghi chú dưới công tắc nói rõ điều này.
+- Theme Giấy ngà có công tắc **Trang PDF màu giấy ngà**. Nó thêm lớp `::before` trộn `multiply`, nằm trên hình trang và dưới lớp chú thích (`.pr-layer`), nên chú thích giữ màu. Không dùng `::after`, vì PDF.js đã dùng phần tử giả này của trang.
+- Cả hai chỉ đổi cách hiển thị. File PDF, bản xuất, và ảnh trang gửi cho Claude/Codex (vẽ trên canvas riêng) giữ nguyên.
+
+**Kiểm tra:** `apps/reader/test/themes.test.ts` đọc các khối biến trong `styles.css` và tính độ tương phản cho 4 theme × 6 màu nhấn:
+- chữ: ≥ 4,5:1;
+- icon trên cột màu nhấn: ≥ 4,5:1;
+- viền và vòng focus: ≥ 3:1.
+
+Test cũng so màu thanh trạng thái, đoạn script ở `<head>` và nền cửa sổ bản desktop với biến của từng theme. Màu mới phải qua test này ở mọi theme.
+
+## Ngôn ngữ giao diện
+
+Giao diện có hai ngôn ngữ, chọn ở **Cài đặt → Giao diện**: Tiếng Việt (mặc định) và English. Ngôn ngữ trả lời của AI chỉnh riêng ở **Trợ lý AI → Ngôn ngữ trả lời**. Lõi dịch nằm ở `apps/reader/shared/i18n.ts`, dùng chung cho giao diện, máy chủ và bản desktop.
+
+- **Khóa là câu tiếng Việt:** `t("Thêm PDF")`, có biến thì `t("Đã thu hồi {name}.", { name })`. Thiếu bản dịch thì hiện tiếng Việt. Từ điển tiếng Anh ở `apps/reader/shared/i18n-en.ts`, thuật ngữ theo bảng trong `PRODUCT.md`.
+- **Hằng số** (tên model, tên màu, loại khái niệm) đánh dấu bằng `msg("…")` và hiển thị bằng `t(label)`.
+  - Ở máy chủ, `shared/` và bản desktop, không gọi `t()` lúc nạp mô-đun, vì ngôn ngữ đổi được khi đang chạy.
+  - Ở giao diện web thì được, vì đổi ngôn ngữ là tải lại trang.
+- **Số đếm** đặt tên biến là `{n}`. Bản tiếng Anh ghi hai dạng: `["{n} paper", "{n} papers"]`.
+- **Câu có định dạng** dịch nguyên câu bằng `rich()` (`apps/reader/web/src/i18n.tsx`).
+  - Thẻ `<b>`, `<code>`, `<kbd>`, `<i>` có sẵn. Thẻ riêng như `<link>…</link>` hay `<name/>` cần renderer.
+  - Dữ liệu của người dùng (tên bài, tên thư mục) chèn bằng thẻ riêng, không qua biến `{x}`, để chữ trong dữ liệu không bị hiểu thành thẻ.
+- **Một từ hai nghĩa** thì thêm ngữ cảnh trước dấu `|`. Ví dụ `t("tiêu đề|Khái niệm")`: tiếng Việt hiện "Khái niệm", còn tiếng Anh tra cả khóa nên ra "Concepts", khác với "Concept".
+- **Chữ gửi cho AI** (prompt, ngữ cảnh, lịch sử hỏi đáp) giữ tiếng Việt.
+  - Dòng đó ghi chú `i18n-skip`; khối dài thì đặt giữa `i18n-skip-start` và `i18n-skip-end`.
+  - Hàm hiển thị dùng chung mà kết quả gửi cho AI thì gọi trong `withLanguage("vi", …)`.
+- **Ngày giờ, số** định dạng bằng `dateLocale()`, không ghi cứng `"vi-VN"`.
+- **Kiểm tra:** `apps/reader/test/i18n.test.ts` quét giao diện, máy chủ, `shared/` và bản desktop. Test báo:
+  - chữ tiếng Việt chưa bọc;
+  - khóa thiếu hay thừa trong từ điển;
+  - biến hoặc thẻ lệch giữa hai ngôn ngữ;
+  - bản dịch còn chữ tiếng Việt.
 
 ## Typography
 
@@ -287,14 +351,15 @@ Phẳng. Các lớp tách nhau bằng nền (`canvas` đặt trên `panel`) và 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** lấy màu từ biến CSS trong `:root` của `apps/reader/web/src/styles.css`. Màu đồ thị lấy từ `graph/colors.ts`.
+- **Do** lấy màu từ biến theo vai trò trong `apps/reader/web/src/styles.css`. Cần màu mới thì thêm biến vào `:root` và vào khối của từng theme, rồi thêm cặp màu cần kiểm tra vào `test/themes.test.ts`. Màu đồ thị lấy từ `graph/colors.ts`.
 - **Do** lấy icon từ `apps/reader/web/src/icons.ts` (hình Lucide, nét 1.75), và thêm icon mới vào chính file đó. Nút chỉ có icon phải có `aria-label`.
 - **Do** xác nhận việc xóa ngay tại chỗ bằng `.confirm`. Xóa bài thì đưa file vào Thùng rác.
 - **Do** giữ chuyển động trong 150–200ms (`--fast`, `--mid`, `--ease`), chỉ cho màu, độ mờ và dịch nhẹ tối đa 8px.
-- **Do** viết chữ giao diện bằng tiếng Việt, giữ thuật ngữ tiếng Anh, theo bảng thuật ngữ trong `PRODUCT.md`.
+- **Do** viết chữ giao diện bằng tiếng Việt trong `t("…")` (hằng số: `msg("…")`), giữ thuật ngữ tiếng Anh, và thêm bản tiếng Anh vào `apps/reader/shared/i18n-en.ts` theo bảng thuật ngữ trong `PRODUCT.md` (xem mục [Ngôn ngữ giao diện](#ngôn-ngữ-giao-diện)).
 
 ### Don't:
-- **Don't** thêm theme tối hay nền tối cho cả một vùng lớn.
+- **Don't** ghi màu cứng ngoài các khối biến của theme, hay làm theme tối bằng cách đảo màu theme Sáng.
+- **Don't** nối các mảnh câu đã dịch thành một câu. Viết cả câu trong một khóa; số đếm lồng nhau thì dùng câu mẫu như `"{papers} trong {folders}."`.
 - **Don't** dùng emoji làm icon, hay hộp `confirm()` / `alert()` của trình duyệt.
 - **Don't** đặt chữ vàng trên nền sáng hoặc làm nút chính màu vàng.
 - **Don't** đổ bóng cho thẻ, bảng hay khung bên.
@@ -302,7 +367,10 @@ Phẳng. Các lớp tách nhau bằng nền (`canvas` đặt trên `panel`) và 
 
 ## Where it lives
 
-- `apps/reader/web/src/styles.css`: toàn bộ token và thành phần.
+- `apps/reader/web/src/styles.css`: toàn bộ token, các khối theme và màu nhấn, thành phần.
+- `apps/reader/web/src/theme.ts`, `apps/reader/web/src/settings/AppearanceSection.tsx`: áp dụng theme, màu nhấn, trang PDF; mục Giao diện trong Cài đặt.
+- `apps/reader/shared/i18n.ts`, `apps/reader/shared/i18n-en.ts`, `apps/reader/web/src/i18n.tsx`: ngôn ngữ giao diện, từ điển tiếng Anh, `rich()`.
+- `apps/reader/test/themes.test.ts`, `apps/reader/test/i18n.test.ts`: kiểm tra độ tương phản và độ phủ bản dịch.
 - `apps/reader/web/src/icons.ts`, `apps/reader/web/src/Icon.tsx`: icon Lucide.
 - `apps/reader/web/src/graph/colors.ts`: màu đồ thị.
 - `apps/reader/web/src/library/libraryStore.ts`: màu cờ thư mục.

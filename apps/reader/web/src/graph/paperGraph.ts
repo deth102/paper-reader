@@ -56,21 +56,21 @@ export function usePaperGraph(paperId: string | null): PaperGraphState {
   useEffect(() => {
     if (!paperId) return;
     return onServerEvent((event) => {
-      if (event.type === "graph" && event.paperId === paperId) setTick((t) => t + 1);
+      if (event.type === "graph" && event.paperId === paperId) setTick((n) => n + 1);
     });
   }, [paperId]);
 
   const working = info?.job.state === "queued" || info?.job.state === "running";
   useEffect(() => {
     if (!paperId || !working) return;
-    const timer = setInterval(() => setTick((t) => t + 1), 5000);
+    const timer = setInterval(() => setTick((n) => n + 1), 5000);
     return () => clearInterval(timer);
   }, [paperId, working]);
 
   return {
     info,
     error,
-    reload: () => setTick((t) => t + 1),
+    reload: () => setTick((n) => n + 1),
     set: (next) => {
       setInfo(next);
       setError(null);

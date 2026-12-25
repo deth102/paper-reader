@@ -13,6 +13,7 @@ panel-right-close panel-right-open copy info lightbulb languages sigma message-c
 file-down scan-search undo-2 circle-check circle-exclamation-point triangle-exclamation-point eye eye-off layers refresh-cw
 notebook-pen messages-square message-square crosshair maximize locate-fixed list-tree hard-drive square-pen orbit bot scroll-text
 a-arrow-down a-arrow-up chevrons-right-left chevrons-left-right
+tablet-smartphone tablet smartphone wifi-off hand panel-left-open panel-left-close palette
 `.trim().split(/\s+/);
 
 const source = process.argv[2];

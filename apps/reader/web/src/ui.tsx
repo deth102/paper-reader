@@ -3,6 +3,7 @@
  */
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { t } from "../../shared/i18n.ts";
 import { Icon } from "./Icon.tsx";
 import type { IconName } from "./icons.ts";
 
@@ -80,7 +81,7 @@ export function InlineConfirm({ message, confirmLabel, onConfirm, onCancel, dang
       <div class="confirm-msg">{message}</div>
       <div class="confirm-actions">
         <button class="btn is-small" ref={cancelRef} disabled={busy} onClick={onCancel}>
-          Hủy
+          {t("Hủy")}
         </button>
         <button class={`btn is-small ${danger ? "is-danger-solid" : "is-primary"}`} disabled={busy} onClick={() => void confirm()}>
           {busy && <Spinner />}
@@ -92,6 +93,9 @@ export function InlineConfirm({ message, confirmLabel, onConfirm, onCancel, dang
 }
 
 // ---------- Menu ----------
+
+/** Gợi ý là một phím tắt (F2, Enter, Delete…): ẩn khi dùng cảm ứng, vì iPad thường không có bàn phím. */
+const KEY_HINT = /^(F\d{1,2}|Enter|Delete|Esc|Tab|(Ctrl|Shift|Alt)\+.+)$/;
 
 export type MenuEntry =
   | {
@@ -230,7 +234,7 @@ export function Menu({ entries, onClose, align = "right", at, label }: MenuProps
               {entry.icon ? <Icon name={entry.icon} size={15} /> : <span class="menu-icon-space" />}
               <span class="menu-label">
                 {entry.label}
-                {entry.hint && <span class="menu-hint">{entry.hint}</span>}
+                {entry.hint && <span class={KEY_HINT.test(entry.hint) ? "menu-hint is-key" : "menu-hint"}>{entry.hint}</span>}
               </span>
               {entry.checked && <Icon name="check" size={15} />}
               {entry.submenu && <Icon name="chevron-right" size={15} class="menu-chev" />}
@@ -288,11 +292,38 @@ export function MenuButton({
 }
 
 /** Chép chữ vào clipboard và báo bằng thông báo nhỏ. */
+/**
+ * Chép chữ vào bộ nhớ tạm. Trang mở qua http (iPad qua Tailscale) không có Clipboard API của trình duyệt,
+ * nên khi đó dùng cách cũ: ô chữ tạm + execCommand("copy"), rồi trả lại vùng chữ đang chọn.
+ */
 export async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Thử cách cũ bên dưới.
+    }
   }
+  const selection = document.getSelection();
+  const saved = selection && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px;";
+  document.body.append(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  if (saved && selection) {
+    selection.removeAllRanges();
+    selection.addRange(saved);
+  }
+  return ok;
 }

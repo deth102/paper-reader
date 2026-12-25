@@ -9,7 +9,8 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type ConceptKind, PAPER_NODE, type PaperGraph } from "../../../shared/graph.ts";
-import { EDGE, EDGE_INNER, INK, kindColor } from "./colors.ts";
+import { t } from "../../../shared/i18n.ts";
+import { kindColor } from "./colors.ts";
 
 interface MiniNode extends SimulationNodeDatum {
   id: string;
@@ -201,7 +202,7 @@ export function MiniGraph({ graph, title }: { graph: PaperGraph; title: string }
   const w = Math.max(200, width);
   const h = Math.round(Math.min(300, Math.max(190, w * 0.68)));
   const view = useMemo(() => (width ? place(data, w, h) : null), [data, w, h, width]);
-  const label = `Đồ thị nhỏ của bài “${title}”: ${data.total} khái niệm`;
+  const label = t("Đồ thị nhỏ của bài “{title}”: {n} khái niệm", { title, n: data.total });
   return (
     <span class="mini-box" ref={boxRef} style={{ height: width ? undefined : "190px" }}>
       {view && (
@@ -209,16 +210,16 @@ export function MiniGraph({ graph, title }: { graph: PaperGraph; title: string }
           {data.links.map((l) => {
             const a = view.pos.get(l.source.id)!;
             const b = view.pos.get(l.target.id)!;
-            return <line key={`${l.source.id}|${l.target.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={l.inner ? EDGE_INNER : EDGE} stroke-width="1.4" stroke-linecap="round" />;
+            return <line key={`${l.source.id}|${l.target.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} class={l.inner ? "mini-edge is-inner" : "mini-edge"} stroke-width="1.4" stroke-linecap="round" />;
           })}
           {data.nodes.map((n) => {
             const p = view.pos.get(n.id)!;
             return n.paper ? (
-              <circle key={n.id} cx={p.x} cy={p.y} r={n.r} fill={INK}>
+              <circle key={n.id} cx={p.x} cy={p.y} r={n.r} class="mini-paper">
                 <title>{title}</title>
               </circle>
             ) : (
-              <circle key={n.id} cx={p.x} cy={p.y} r={n.r} fill={kindColor(n.kind)} stroke={INK} stroke-width="1.5">
+              <circle key={n.id} cx={p.x} cy={p.y} r={n.r} fill={kindColor(n.kind)} class="mini-concept" stroke-width="1.5">
                 <title>{n.label}</title>
               </circle>
             );

@@ -1,5 +1,6 @@
 // Vẽ biểu tượng Paper Reader (trang giấy + đồ thị kiến thức trên nền xanh) bằng code,
-// rồi ghi build/icon.png (512 px) và build/icon.ico (16–256 px) cho electron-builder.
+// rồi ghi build/icon.png (512 px) và build/icon.ico (16–256 px) cho electron-builder,
+// cùng biểu tượng cho màn hình chính iPad (nền tràn viền, iOS tự bo góc) vào apps/reader/web/public.
 // Không cần thư viện ảnh: tự khử răng cưa bằng lấy mẫu nhiều điểm trong mỗi điểm ảnh.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 
 const outDir = join(dirname(fileURLToPath(import.meta.url)), "..", "build");
+const webPublicDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "reader", "web", "public");
 
 const hex = (h) => [Number.parseInt(h.slice(1, 3), 16), Number.parseInt(h.slice(3, 5), 16), Number.parseInt(h.slice(5, 7), 16)];
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -37,9 +39,9 @@ const NODES = [
   { x: 0.615, y: 0.715, color: hex("#10b981") },
 ];
 
-/** Màu (RGBA 0..1) tại một điểm (tọa độ 0..1). */
-function sample(x, y) {
-  if (roundRect(x, y, 0.5, 0.5, 0.47, 0.47, 0.2) > 0) return null;
+/** Màu (RGBA 0..1) tại một điểm (tọa độ 0..1). `full`: nền phủ kín hình vuông (biểu tượng iPad, iOS tự bo góc). */
+function sample(x, y, full = false) {
+  if (!full && roundRect(x, y, 0.5, 0.5, 0.47, 0.47, 0.2) > 0) return null;
   let color = mix(BG_TOP, BG_BOTTOM, Math.min(1, Math.max(0, (x + y) / 2)));
   const over = (c, alpha) => {
     color = mix(color, c, alpha);
@@ -67,7 +69,7 @@ function sample(x, y) {
 }
 
 /** Vẽ ảnh RGBA cạnh `size` px, lấy mẫu n×n điểm trong mỗi điểm ảnh. */
-function render(size) {
+function render(size, full = false) {
   const n = size <= 64 ? 6 : 4;
   const rgba = Buffer.alloc(size * size * 4);
   for (let py = 0; py < size; py++) {
@@ -78,7 +80,7 @@ function render(size) {
       let a = 0;
       for (let sy = 0; sy < n; sy++) {
         for (let sx = 0; sx < n; sx++) {
-          const c = sample((px + (sx + 0.5) / n) / size, (py + (sy + 0.5) / n) / size);
+          const c = sample((px + (sx + 0.5) / n) / size, (py + (sy + 0.5) / n) / size, full);
           if (!c) continue;
           r += c[0];
           g += c[1];
@@ -178,3 +180,10 @@ const entries = [16, 24, 32, 48, 64, 128, 256].map((size) => {
 });
 writeFileSync(join(outDir, "icon.ico"), ico(entries));
 console.log(`Đã tạo biểu tượng: ${join(outDir, "icon.png")}, ${join(outDir, "icon.ico")}`);
+
+// Biểu tượng khi "Thêm vào MH chính" trên iPad (apple-touch-icon) và trong manifest.
+mkdirSync(webPublicDir, { recursive: true });
+for (const [name, size] of [["apple-touch-icon.png", 180], ["icon-192.png", 192], ["icon-512.png", 512]]) {
+  writeFileSync(join(webPublicDir, name), png(size, render(size, true)));
+}
+console.log(`Đã tạo biểu tượng cho iPad trong ${webPublicDir}`);

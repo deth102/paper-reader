@@ -24,6 +24,7 @@ import {
   PDFRef,
   PDFString,
 } from "pdf-lib";
+import { t } from "./i18n.ts";
 import {
   type Annotation,
   COLORS,
@@ -467,12 +468,12 @@ export async function buildAnnotationUpdate(
   options: AnnotationBuildOptions = {},
 ): Promise<AnnotationUpdate> {
   const xref = findLastXref(base);
-  if (!xref) throw pdfEmbedError("unsupported", "Cấu trúc file PDF này không chuẩn (không đọc được bảng xref).");
+  if (!xref) throw pdfEmbedError("unsupported", t("Cấu trúc file PDF này không chuẩn (không đọc được bảng xref)."));
   const doc = await loadPdfForAnnotations(base);
-  if (doc.isEncrypted) throw pdfEmbedError("encrypted", "File PDF này được mã hóa.");
+  if (doc.isEncrypted) throw pdfEmbedError("encrypted", t("File PDF này được mã hóa."));
   const context = doc.context;
   const { Root, Info, ID } = context.trailerInfo;
-  if (!(Root instanceof PDFRef)) throw pdfEmbedError("unsupported", "File PDF này thiếu mục gốc (Root) trong trailer.");
+  if (!(Root instanceof PDFRef)) throw pdfEmbedError("unsupported", t("File PDF này thiếu mục gốc (Root) trong trailer."));
 
   // Số đối tượng mới bắt đầu sau mọi số đã dùng (kể cả số đã giải phóng trong bảng xref).
   context.largestObjectNumber = Math.max(context.largestObjectNumber, (xref.size ?? 0) - 1);

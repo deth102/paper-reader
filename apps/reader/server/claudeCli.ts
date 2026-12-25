@@ -4,10 +4,12 @@
  * lượt đầu mở phiên mới (--session-id), các lượt sau nối tiếp (--resume).
  */
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { access, readdir, realpath, rm } from "node:fs/promises";
+import { realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, extname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { msg } from "../shared/i18n.ts";
 import type { AnswerBlock, RateLimitInfo, TurnUsage } from "../shared/types.ts";
+import { type CliCommand, exists, findInEditorExtensions, findOnPath, IS_WIN, killTree, shellQuote, toCommand, UUID_RE } from "./cliCommon.ts";
 
 /**
  * Thư mục Claude Code lưu bản ghi các phiên chạy trong `cwd`:
@@ -24,112 +26,37 @@ export async function claudeSessionDir(cwd: string, env: NodeJS.ProcessEnv = pro
  * Chỉ xóa đúng file của phiên đó; không báo lỗi nếu không có.
  */
 export async function deleteClaudeSession(cwd: string, sessionId: string | undefined): Promise<void> {
-  if (!sessionId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) return;
+  if (!sessionId || !UUID_RE.test(sessionId)) return;
   const dir = await claudeSessionDir(cwd);
   await rm(join(dir, `${sessionId}.jsonl`), { force: true }).catch(() => {});
   await rm(join(dir, sessionId), { recursive: true, force: true }).catch(() => {});
 }
 
-export interface ClaudeCommand {
-  /** Chương trình chạy (claude.exe, hoặc node khi chạy file .js giả lập trong test). */
-  command: string;
-  /** Tham số đặt trước các tham số của claude (ví dụ đường dẫn file .js). */
-  prefixArgs: string[];
-  /** Cần chạy qua shell (file .cmd/.bat trên Windows). */
-  shell: boolean;
-  /** Đường dẫn tìm được, để hiển thị. */
-  path: string;
-  source: string;
-  /** Biến môi trường thêm cho tiến trình con. */
-  env?: Record<string, string>;
-}
-
-const IS_WIN = process.platform === "win32";
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function toCommand(path: string, source: string): ClaudeCommand {
-  const ext = extname(path).toLowerCase();
-  if (ext === ".js" || ext === ".mjs" || ext === ".cjs" || ext === ".ts") {
-    // Trong bản desktop, process.execPath là chính Paper Reader.exe: phải bảo Electron chạy như Node.
-    const env = process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : undefined;
-    return { command: process.execPath, prefixArgs: [path], shell: false, path, source, ...(env ? { env } : {}) };
-  }
-  return { command: path, prefixArgs: [], shell: IS_WIN && (ext === ".cmd" || ext === ".bat"), path, source };
-}
-
-function compareVersions(a: string, b: string): number {
-  const pa = a.split(/[.-]/).map((x) => Number.parseInt(x, 10) || 0);
-  const pb = b.split(/[.-]/).map((x) => Number.parseInt(x, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
-
-/** Bản claude đi kèm extension Claude Code của VS Code (và các bản fork như Cursor). */
-async function findInEditorExtensions(): Promise<string | null> {
-  const home = homedir();
-  const binName = IS_WIN ? "claude.exe" : "claude";
-  const roots = [".vscode", ".vscode-insiders", ".cursor", ".windsurf", ".vscode-oss"].map((d) =>
-    join(home, d, "extensions"),
-  );
-  let best: { version: string; path: string } | null = null;
-  for (const root of roots) {
-    let entries: string[];
-    try {
-      entries = await readdir(root);
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const match = /^anthropic\.claude-code-(\d+\.\d+\.\d+)/.exec(entry);
-      if (!match) continue;
-      const candidate = join(root, entry, "resources", "native-binary", binName);
-      if (!(await exists(candidate))) continue;
-      if (!best || compareVersions(match[1]!, best.version) > 0) {
-        best = { version: match[1]!, path: candidate };
-      }
-    }
-  }
-  return best?.path ?? null;
-}
+export type ClaudeCommand = CliCommand;
 
 /**
  * Tìm chương trình claude theo thứ tự: biến môi trường PAPER_READER_CLAUDE,
- * cài đặt của người dùng, PATH, thư mục cài đặt mặc định, extension VS Code.
+ * cài đặt của người dùng, PATH, thư mục cài đặt mặc định, extension Claude Code của VS Code
+ * (và các bản fork như Cursor).
  */
 export async function findClaude(configuredPath = ""): Promise<ClaudeCommand | null> {
   const fromEnv = process.env.PAPER_READER_CLAUDE;
-  if (fromEnv) return toCommand(fromEnv, "biến môi trường PAPER_READER_CLAUDE");
+  if (fromEnv) return toCommand(fromEnv, msg("biến môi trường PAPER_READER_CLAUDE"));
   if (configuredPath) {
-    return (await exists(configuredPath)) ? toCommand(configuredPath, "cài đặt") : null;
+    return (await exists(configuredPath)) ? toCommand(configuredPath, msg("cài đặt")) : null;
   }
-  const names = IS_WIN ? ["claude.exe", "claude.cmd"] : ["claude"];
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    for (const name of names) {
-      const candidate = join(dir, name);
-      if (await exists(candidate)) return toCommand(candidate, "PATH");
-    }
-  }
+  const onPath = await findOnPath(IS_WIN ? ["claude.exe", "claude.cmd"] : ["claude"]);
+  if (onPath) return toCommand(onPath, "PATH");
   const home = homedir();
   const defaults = IS_WIN
     ? [join(home, ".local", "bin", "claude.exe")]
     : [join(home, ".local", "bin", "claude"), join(home, ".claude", "local", "claude"), "/usr/local/bin/claude", "/opt/homebrew/bin/claude"];
   for (const candidate of defaults) {
-    if (await exists(candidate)) return toCommand(candidate, "thư mục cài đặt mặc định");
+    if (await exists(candidate)) return toCommand(candidate, msg("thư mục cài đặt mặc định"));
   }
-  const fromEditor = await findInEditorExtensions();
-  if (fromEditor) return toCommand(fromEditor, "extension Claude Code trong VS Code");
+  const binName = IS_WIN ? "claude.exe" : "claude";
+  const fromEditor = await findInEditorExtensions(/^anthropic\.claude-code-(\d+\.\d+\.\d+)/, (dir) => [join(dir, "resources", "native-binary", binName)]);
+  if (fromEditor) return toCommand(fromEditor, msg("extension Claude Code trong VS Code"));
   return null;
 }
 
@@ -146,11 +73,6 @@ export function buildChildEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.P
     env[key] = value;
   }
   return env;
-}
-
-/** Bọc tham số khi phải chạy qua cmd.exe (file .cmd). Tham số của ta không chứa dấu ". */
-function shellQuote(arg: string): string {
-  return arg === "" || /[\s&|<>^()]/.test(arg) ? `"${arg}"` : arg;
 }
 
 function runSimple(cmd: ClaudeCommand, args: string[], timeoutMs: number): Promise<string> {
@@ -429,19 +351,6 @@ export function buildTurnArgs(options: RunTurnOptions): string[] {
   if (options.model) args.push("--model", options.model);
   if (options.effort) args.push("--effort", options.effort);
   return args;
-}
-
-function killTree(pid: number | undefined, shell: boolean): void {
-  if (!pid) return;
-  if (IS_WIN && shell) {
-    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
-    return;
-  }
-  try {
-    process.kill(pid);
-  } catch {
-    // Tiến trình đã kết thúc.
-  }
 }
 
 export function runClaudeTurn(options: RunTurnOptions): Promise<RunTurnResult> {

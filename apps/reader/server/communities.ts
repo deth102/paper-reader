@@ -5,6 +5,7 @@
 import Graph from "graphology";
 import louvain from "graphology-communities-louvain";
 import { conceptPaperIds, type LibraryConcept, type LibraryGraph, type NodeRef } from "../shared/graph.ts";
+import { t } from "../shared/i18n.ts";
 
 export interface Community {
   id: number;
@@ -90,7 +91,7 @@ export function detectCommunities(lib: LibraryGraph): CommunityResult {
     for (const key of g.conceptKeys) nodeCommunity.set(`c:${key}`, index);
     const names = g.conceptKeys.slice(0, 2).map((k) => conceptByKey.get(k)?.label ?? k);
     const paperTitle = lib.papers.find((p) => p.id === g.paperIds[0])?.title;
-    return { id: index, label: names.join(" · ") || paperTitle || `Cụm ${index + 1}`, paperIds: g.paperIds, conceptKeys: g.conceptKeys };
+    return { id: index, label: names.join(" · ") || paperTitle || t("Cụm {index}", { index: index + 1 }), paperIds: g.paperIds, conceptKeys: g.conceptKeys };
   });
   return { communities, nodeCommunity, degree };
 }

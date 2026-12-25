@@ -1,17 +1,20 @@
 /*
- * Trợ lý AI cho từng bài báo: dựng prompt, gọi Claude Code, lưu lịch sử
- * và đẩy câu trả lời về giao diện trong lúc Claude đang viết.
+ * Trợ lý AI cho từng bài báo: dựng prompt, gọi Claude Code hoặc Codex, lưu lịch sử
+ * và đẩy câu trả lời về giao diện trong lúc trợ lý đang viết.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildAnnotationsPrompt,
   buildAskPrompt,
   buildExplainPrompt,
+  buildHistoryContext,
   buildSystemPrompt,
   buildSummaryPrompt,
 } from "@paper-reader/core/prompts";
+import { t } from "../shared/i18n.ts";
+import { answerToMarkdown, turnRequestText } from "../shared/notes.ts";
 import {
   ANNOTATION_TYPE_LABELS,
   type AnswerBlock,
@@ -20,6 +23,7 @@ import {
   type DocMode,
   type ErrorKind,
   type ExplainMode,
+  type Provider,
   type RateLimitInfo,
   type Rect,
   type StreamEvent,
@@ -27,10 +31,13 @@ import {
   type TurnKind,
   type TurnRequest,
   formatMegabytes,
+  isValidModel,
   MAX_PDF_BYTES,
-  MODEL_RE,
+  providerName,
 } from "../shared/types.ts";
-import { type ClaudeCommand, deleteClaudeSession, runClaudeTurn, type RunTurnResult } from "./claudeCli.ts";
+import { AiRunner, classifyAiError, isMissingAiSession, missingProgramError, type PaperDocument } from "./ai.ts";
+import type { ClaudeCommand } from "./claudeCli.ts";
+import type { CodexCommand } from "./codexCli.ts";
 import { RequestError } from "./errors.ts";
 import type { Library, StoredPaper } from "./library.ts";
 import { PageImageStore } from "./pageImages.ts";
@@ -40,13 +47,25 @@ import { readJson, writeJson } from "./storage.ts";
 function pdfTooLarge(bytes: number): RequestError {
   return Object.assign(
     new RequestError(
-      `PDF nặng ${formatMegabytes(bytes)}, vượt mức khoảng ${formatMegabytes(MAX_PDF_BYTES)} mà Claude Code gửi được. Hãy thử lại với chữ + ảnh các trang (Claude đọc chữ trích từ PDF và xem ảnh chụp từng trang).`,
+      t("PDF nặng {bytes}, vượt mức khoảng {MAX_PDF_BYTES} mà Claude Code gửi được. Hãy thử lại với chữ + ảnh các trang (Claude đọc chữ trích từ PDF và xem ảnh chụp từng trang).", { bytes: formatMegabytes(bytes), MAX_PDF_BYTES: formatMegabytes(MAX_PDF_BYTES) }),
+    ),
+    { errorKind: "pdf" as ErrorKind },
+  );
+}
+
+/** Codex không nhận file PDF: cần chữ trích từ PDF (và ảnh các trang), do giao diện gửi lên hoặc đã lưu. */
+function codexNeedsPages(): RequestError {
+  return Object.assign(
+    new RequestError(
+      t("Codex không đọc thẳng file PDF: phần mềm cần gửi chữ trích từ PDF kèm ảnh chụp các trang. Hãy thử lại với chữ + ảnh các trang."),
     ),
     { errorKind: "pdf" as ErrorKind },
   );
 }
 
 export { RequestError };
+// Tên cũ (trước khi có Codex), giữ cho các chỗ gọi và kiểm thử sẵn có.
+export { classifyClaudeError as classifyError, isMissingClaudeSession as isMissingSession } from "./ai.ts";
 
 const KINDS: readonly TurnKind[] = ["summary", "ask", "explain", "annotations"];
 const MODES: readonly ExplainMode[] = ["explain", "translate-explain", "math"];
@@ -72,7 +91,7 @@ function validRects(value: unknown): Rect[] | undefined {
 export function parseTurnRequest(body: unknown): TurnRequest {
   const raw = (body ?? {}) as Record<string, unknown>;
   const kind = raw.kind as TurnKind;
-  if (!KINDS.includes(kind)) throw new RequestError("Loại yêu cầu không hợp lệ.");
+  if (!KINDS.includes(kind)) throw new RequestError(t("Loại yêu cầu không hợp lệ."));
   const req: TurnRequest = { kind };
   if (kind === "explain") {
     req.mode = MODES.includes(raw.mode as ExplainMode) ? (raw.mode as ExplainMode) : "explain";
@@ -99,20 +118,20 @@ export function parseTurnRequest(body: unknown): TurnRequest {
   if (Array.isArray(raw.textPages)) {
     const pages = raw.textPages.slice(0, 5000).map((p) => str(p, 200_000) ?? "");
     const total = pages.reduce((n, p) => n + p.length, 0);
-    if (total > 8_000_000) throw new RequestError("Bài báo quá dài để gửi ở chế độ văn bản.");
+    if (total > 8_000_000) throw new RequestError(t("Bài báo quá dài để gửi ở chế độ văn bản."));
     req.textPages = pages;
     if (raw.pageImages === true) req.pageImages = true;
   }
-  if (typeof raw.model === "string" && (raw.model === "" || MODEL_RE.test(raw.model))) req.model = raw.model;
-  if (kind === "ask" && !req.question) throw new RequestError("Chưa có câu hỏi.");
-  if (kind === "explain" && !req.selection) throw new RequestError("Chưa chọn đoạn nào để giải thích.");
-  if (kind === "annotations" && !req.annotations?.length) throw new RequestError("Chưa có chú thích nào.");
+  if (isValidModel(raw.model)) req.model = raw.model;
+  if (kind === "ask" && !req.question) throw new RequestError(t("Chưa có câu hỏi."));
+  if (kind === "explain" && !req.selection) throw new RequestError(t("Chưa chọn đoạn nào để giải thích."));
+  if (kind === "annotations" && !req.annotations?.length) throw new RequestError(t("Chưa có chú thích nào."));
   return req;
 }
 
 /** Claude Code coi tin nhắn bắt đầu bằng "/" là lệnh; thêm tiền tố để luôn là câu hỏi. */
 export function guardSlashCommand(prompt: string): string {
-  return /^\s*\//.test(prompt) ? `Câu hỏi: ${prompt.trim()}` : prompt;
+  return /^\s*\//.test(prompt) ? `Câu hỏi: ${prompt.trim()}` : prompt; // i18n-skip: gửi cho AI
 }
 
 export function buildPrompt(req: TurnRequest, summaryDetail: SummaryDetail = "short"): string {
@@ -132,7 +151,7 @@ export function buildPrompt(req: TurnRequest, summaryDetail: SummaryDetail = "sh
       prompt = buildAnnotationsPrompt(
         (req.annotations ?? []).map((a) => ({
           page: a.page,
-          label: a.type === "highlight" && a.color ? `bôi màu ${a.color}` : ANNOTATION_TYPE_LABELS[a.type].toLowerCase(),
+          label: a.type === "highlight" && a.color ? `bôi màu ${a.color}` : ANNOTATION_TYPE_LABELS[a.type].toLowerCase(), // i18n-skip: gửi cho AI
           text: a.text,
           note: a.note,
         })),
@@ -143,66 +162,18 @@ export function buildPrompt(req: TurnRequest, summaryDetail: SummaryDetail = "sh
   return guardSlashCommand(prompt);
 }
 
-function resetTime(text: string): string | undefined {
-  const match = /\|(\d{10})\b/.exec(text) ?? /resets?\D{0,20}(\d{10})\b/i.exec(text);
-  if (!match) return undefined;
-  return new Date(Number(match[1]) * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+/** Lịch sử hỏi đáp đã xong của bài (trừ lượt đang chạy), gửi kèm khi phải mở phiên mới. */
+export function chatHistory(turns: readonly ChatTurn[], exceptId?: string): string {
+  return buildHistoryContext(
+    turns
+      .filter((t) => t.id !== exceptId && t.status === "done" && t.answer.length > 0)
+      .map((t) => ({ request: turnRequestText(t), answer: answerToMarkdown(t.answer, t.docMode) })),
+  );
 }
 
-/** Đổi lỗi của Claude Code thành thông báo tiếng Việt dễ hiểu. */
-export function classifyError(run: Pick<RunTurnResult, "result" | "stderr" | "spawnError" | "exitCode">): {
-  kind: ErrorKind;
-  message: string;
-} {
-  if (run.spawnError) {
-    return {
-      kind: "claude-missing",
-      message: `Không chạy được Claude Code (${run.spawnError}). Kiểm tra đường dẫn tới chương trình claude trong Cài đặt.`,
-    };
-  }
-  const text = [run.result?.resultText, run.stderr].filter(Boolean).join("\n");
-  if (/usage limit|limit reached|out of (extra )?usage|rate[_ ]limit|weekly limit|5-hour limit/i.test(text)) {
-    const when = resetTime(text);
-    return {
-      kind: "limit",
-      message: `Đã dùng hết hạn mức của gói Claude${when ? `; hạn mức được làm mới lúc ${when}` : ""}. Bạn có thể đổi sang model nhẹ hơn (Sonnet, Haiku) trong Cài đặt.`,
-    };
-  }
-  if (/not logged in|please run \/login|invalid api key|authentication|oauth token|unauthorized|\b401\b/i.test(text)) {
-    return {
-      kind: "auth",
-      message:
-        "Claude Code chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở Claude Code (trong VS Code hoặc gõ `claude` trong terminal) và đăng nhập lại bằng tài khoản Claude của bạn.",
-    };
-  }
-  if (/prompt is too long|context (length|window)|too many tokens|exceeds? .*context/i.test(text)) {
-    return {
-      kind: "too-long",
-      message: "Bài báo quá dài so với giới hạn của model. Thử lại chỉ với phần chữ, hoặc bắt đầu cuộc trò chuyện mới.",
-    };
-  }
-  if (/\bpdf\b|document/i.test(text) && /invalid|could not|unable|too large|exceed|password|encrypt|process|parse|corrupt/i.test(text)) {
-    return {
-      kind: "pdf",
-      message: "Claude không đọc được file PDF này (file scan, bị mã hóa hoặc quá lớn). Bạn có thể thử lại với chữ + ảnh các trang.",
-    };
-  }
-  const detail = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(" · ")
-    .slice(0, 400);
-  return {
-    kind: "other",
-    message: detail ? `Claude Code báo lỗi: ${detail}` : `Claude Code dừng bất thường (mã thoát ${run.exitCode ?? "?"}).`,
-  };
-}
-
-export function isMissingSession(run: RunTurnResult): boolean {
-  const text = `${run.result?.resultText ?? ""}\n${run.stderr}`;
-  return /no conversation found|session .*not found|could not find session/i.test(text);
+/** Bên đang giữ phiên hỏi đáp của bài (bản cũ chưa ghi bên nào: Claude). */
+export function sessionProviderOf(state: Pick<ChatState, "sessionId" | "provider">): Provider | undefined {
+  return state.sessionId ? (state.provider ?? "claude") : undefined;
 }
 
 type Listener = (event: StreamEvent) => void;
@@ -219,6 +190,8 @@ export interface ChatServiceDeps {
   library: Library;
   settings: SettingsStore;
   locateClaude: () => Promise<ClaudeCommand | null>;
+  /** Tìm Codex (không có: máy không dùng Codex). */
+  locateCodex?: () => Promise<CodexCommand | null>;
   /** Đọc nội dung PDF gửi cho Claude (mặc định: đọc nguyên file). */
   readPdf?: (paperId: string) => Promise<Buffer | null>;
 }
@@ -226,6 +199,8 @@ export interface ChatServiceDeps {
 export class ChatService {
   readonly #deps: ChatServiceDeps;
   readonly #live = new Map<string, LiveTurn>();
+  /** Gọi Claude Code hoặc Codex; dùng chung với việc dựng đồ thị và hỏi các bài trong thư viện. */
+  readonly ai: AiRunner;
   readonly claudeCwd: string;
   /** Ảnh chụp các trang cho chế độ "chữ + ảnh trang". */
   readonly pageImages: PageImageStore;
@@ -233,7 +208,8 @@ export class ChatService {
 
   constructor(deps: ChatServiceDeps) {
     this.#deps = deps;
-    this.claudeCwd = join(deps.dataDir, "claude-workdir");
+    this.ai = new AiRunner(deps.dataDir, { locateClaude: deps.locateClaude, locateCodex: deps.locateCodex });
+    this.claudeCwd = this.ai.claudeCwd;
     this.pageImages = new PageImageStore((id) => deps.library.paperDir(id));
   }
 
@@ -246,7 +222,7 @@ export class ChatService {
       else {
         // Lượt bị gián đoạn (ví dụ phần mềm bị tắt giữa chừng).
         turn.status = "error";
-        turn.error = { kind: "cancelled", message: "Lượt này bị gián đoạn." };
+        turn.error = { kind: "cancelled", message: t("Lượt này bị gián đoạn.") };
       }
     }
     return state;
@@ -275,87 +251,58 @@ export class ChatService {
   }
 
   async reset(paperId: string): Promise<ChatState> {
-    if (this.#live.has(paperId)) throw new RequestError("Đang có câu trả lời chạy dở; hãy dừng nó trước.", 409);
+    if (this.#live.has(paperId)) throw new RequestError(t("Đang có câu trả lời chạy dở; hãy dừng nó trước."), 409);
     await this.discardSession(paperId);
     const state: ChatState = { version: 1, turns: [] };
     await writeJson(this.#deps.library.chatPath(paperId), state);
     return state;
   }
 
-  /** Xóa bản ghi phiên Claude Code của bài (khi bắt đầu lại hoặc khi xóa bài khỏi phần mềm). */
+  /** Xóa bản ghi phiên Claude Code hoặc Codex của bài (khi bắt đầu lại hoặc khi xóa bài khỏi phần mềm). */
   async discardSession(paperId: string): Promise<void> {
     const state = await readJson<ChatState | null>(this.#deps.library.chatPath(paperId), null);
-    await deleteClaudeSession(this.claudeCwd, state?.sessionId);
+    if (state?.sessionId) await this.ai.deleteSession(sessionProviderOf(state)!, state.sessionId);
   }
 
-  /** File system prompt của trợ lý đọc bài (theo ngôn ngữ trả lời). */
-  systemPromptFile(language: Parameters<typeof buildSystemPrompt>[0]): Promise<string> {
-    return this.promptFile(`system-${language}`, buildSystemPrompt(language));
+  /** Lời dặn hệ thống của trợ lý đọc bài, theo ngôn ngữ trả lời và chương trình (Codex tự ghi số trang [tr. N]). */
+  systemPrompt(language: Parameters<typeof buildSystemPrompt>[0], provider: Provider): { name: string; text: string } {
+    return provider === "codex"
+      ? { name: `system-${language}-codex`, text: buildSystemPrompt(language, { pageMarkers: true }) }
+      : { name: `system-${language}`, text: buildSystemPrompt(language) };
   }
 
-  /** Ghi một system prompt ra file (chỉ ghi khi nội dung đổi) và trả về đường dẫn. */
-  async promptFile(name: string, content: string): Promise<string> {
-    const dir = join(this.#deps.dataDir, "prompts");
-    const path = join(dir, `${name}.txt`);
-    let current: string | null = null;
-    try {
-      current = await readFile(path, "utf8");
-    } catch {
-      // Chưa có file.
-    }
-    if (current !== content) {
-      await mkdir(dir, { recursive: true });
-      await writeFile(path, content, "utf8");
-    }
-    return path;
+  #textPagesPath(paperId: string): string {
+    return join(this.#deps.library.paperDir(paperId), "text-pages.json");
   }
 
-  /** Các khối nội dung đưa bài báo cho Claude ở đầu phiên mới. */
-  async documentContent(paper: StoredPaper, docMode: DocMode, textPages?: string[]): Promise<unknown[]> {
+  /** Gửi bài bằng phần đã lưu: "pages" nếu có chữ và ảnh các trang, "text" nếu chỉ có chữ, undefined nếu chưa có chữ. */
+  async storedDocMode(paperId: string): Promise<"pages" | "text" | undefined> {
+    const hasText = await access(this.#textPagesPath(paperId)).then(
+      () => true,
+      () => false,
+    );
+    if (!hasText) return undefined;
+    return (await this.pageImages.list(paperId)).pages.length ? "pages" : "text";
+  }
+
+  /** Bài báo đưa cho trợ lý ở đầu phiên mới: file PDF, chữ từng trang, hoặc chữ kèm ảnh các trang. */
+  async paperDocument(paper: StoredPaper, docMode: DocMode, textPages?: string[]): Promise<PaperDocument> {
     const title = [paper.title, paper.authors, paper.year].filter(Boolean).join(" — ").slice(0, 500);
     if (docMode === "text" || docMode === "pages") {
-      const pagesPath = join(this.#deps.library.paperDir(paper.id), "text-pages.json");
+      const pagesPath = this.#textPagesPath(paper.id);
       let pages = textPages;
       if (pages) await writeJson(pagesPath, pages);
-      else pages = await readJson<string[] | null>(pagesPath, null) ?? undefined;
-      if (!pages?.length) throw new RequestError("Thiếu nội dung chữ của bài báo cho chế độ văn bản.");
-      const document = {
-        type: "document",
-        // Mỗi trang là một content block: trích dẫn trả về chỉ số block = trang - 1.
-        source: {
-          type: "content",
-          content: pages.map((text, i) => ({ type: "text", text: text.trim() || `(Trang ${i + 1} không có chữ)` })),
-        },
-        title,
-        citations: { enabled: true },
-      };
-      if (docMode === "text") return [document];
-      const images = await this.pageImages.load(paper.id, pages.length);
-      if (!images.length) throw new RequestError("Chưa có ảnh chụp các trang của bài báo. Hãy thử lại.");
-      const last = images[images.length - 1]!.page;
-      const intro =
-        "Ảnh chụp các trang của bài báo ở trên (để xem hình vẽ, biểu đồ, bảng và công thức); trước mỗi ảnh có ghi số trang." +
-        (last < pages.length ? ` Chỉ có ảnh tới trang ${last}; các trang sau chỉ có phần chữ.` : "");
-      return [
-        document,
-        { type: "text", text: intro },
-        ...images.flatMap(({ page, data }) => [
-          { type: "text", text: `Ảnh trang ${page}:` },
-          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: data.toString("base64") } },
-        ]),
-      ];
+      else pages = (await readJson<string[] | null>(pagesPath, null)) ?? undefined;
+      if (!pages?.length) throw new RequestError(t("Thiếu nội dung chữ của bài báo cho chế độ văn bản."));
+      if (docMode === "text") return { mode: "text", title, pages };
+      const images = await this.pageImages.files(paper.id, pages.length);
+      if (!images.length) throw new RequestError(t("Chưa có ảnh chụp các trang của bài báo. Hãy thử lại."));
+      return { mode: "pages", title, pages, images };
     }
     const bytes = await (this.#deps.readPdf ?? ((id: string) => this.#deps.library.readPdf(id)))(paper.id);
-    if (!bytes) throw new RequestError("Không đọc được file PDF của bài báo (file đã bị xóa hoặc đổi chỗ?).", 404);
+    if (!bytes) throw new RequestError(t("Không đọc được file PDF của bài báo (file đã bị xóa hoặc đổi chỗ?)."), 404);
     if (bytes.length > MAX_PDF_BYTES) throw pdfTooLarge(bytes.length);
-    return [
-      {
-        type: "document",
-        source: { type: "base64", media_type: "application/pdf", data: bytes.toString("base64") },
-        title,
-        citations: { enabled: true },
-      },
-    ];
+    return { mode: "pdf", title, pdf: bytes };
   }
 
   /**
@@ -363,15 +310,26 @@ export class ChatService {
    * Trả về lượt đã hoàn tất (kể cả khi lỗi).
    */
   async runTurn(paperId: string, req: TurnRequest, listener?: Listener): Promise<ChatTurn> {
-    if (this.#live.has(paperId)) throw new RequestError("Trợ lý đang trả lời một câu khác cho bài này.", 409);
+    if (this.#live.has(paperId)) throw new RequestError(t("Trợ lý đang trả lời một câu khác cho bài này."), 409);
     const paper = await this.#deps.library.get(paperId);
-    if (!paper) throw new RequestError("Không tìm thấy bài báo.", 404);
+    if (!paper) throw new RequestError(t("Không tìm thấy bài báo."), 404);
 
     const state = await this.getState(paperId);
     const settings = await this.#deps.settings.get();
+    const target = await this.ai.resolve(req.model ?? settings.model);
+    const { provider } = target;
+    const sessionProvider = sessionProviderOf(state);
     const textMode = Array.isArray(req.textPages);
-    const docMode: DocMode = textMode ? (req.pageImages ? "pages" : "text") : (state.docMode ?? "pdf");
-    let newSession = textMode || !state.sessionId;
+    // Đổi giữa Claude và Codex: mở phiên mới ở bên kia, gửi lại bài kèm lịch sử hỏi đáp.
+    let newSession = textMode || !state.sessionId || sessionProvider !== provider;
+    let docMode: DocMode;
+    if (textMode) docMode = req.pageImages ? "pages" : "text";
+    else if (!newSession) docMode = state.docMode ?? "pdf";
+    // Codex chỉ đọc được chữ và ảnh các trang: dùng phần đã lưu (giao diện thường gửi kèm ở lượt mở phiên).
+    else if (provider === "codex") docMode = (await this.storedDocMode(paperId)) ?? "pdf";
+    // Từ Codex quay về Claude: Claude đọc thẳng file PDF nếu file không quá lớn.
+    else if (sessionProvider === "codex" && paper.size <= MAX_PDF_BYTES) docMode = "pdf";
+    else docMode = state.docMode ?? "pdf";
 
     const turn: ChatTurn = {
       id: randomUUID(),
@@ -384,6 +342,8 @@ export class ChatService {
       status: "pending",
       docMode,
       createdAt: new Date().toISOString(),
+      // Codex không báo tên model: ghi model đã chọn ("codex:<tên>").
+      ...(provider === "codex" ? { model: target.model } : {}),
     };
     const live: LiveTurn = { turn, status: "starting", controller: new AbortController(), listeners: new Set() };
     if (listener) live.listeners.add(listener);
@@ -413,45 +373,38 @@ export class ChatService {
     };
 
     try {
+      if (provider === "codex" && docMode === "pdf") throw codexNeedsPages();
       // Kể cả phiên PDF cũ: Claude Code đã bỏ file quá lớn, hỏi tiếp trong phiên đó cũng vô ích.
       if (docMode === "pdf" && paper.size > MAX_PDF_BYTES) throw pdfTooLarge(paper.size);
-      const claude = await this.#deps.locateClaude();
-      if (!claude) {
+      if (!target.program) {
         turn.status = "error";
-        turn.error = {
-          kind: "claude-missing",
-          message:
-            "Không tìm thấy Claude Code trên máy. Cài extension Claude Code cho VS Code hoặc Claude Code CLI, đăng nhập bằng tài khoản Claude, rồi mở lại phần mềm.",
-        };
+        turn.error = missingProgramError(provider);
         return turn;
       }
-      const systemPromptFile = await this.systemPromptFile(settings.language);
-      await mkdir(this.claudeCwd, { recursive: true });
+      const system = this.systemPrompt(settings.language, provider);
       const prompt = buildPrompt(req, settings.summaryDetail);
 
       for (let attempt = 0; ; attempt++) {
-        const sessionId = newSession ? randomUUID() : state.sessionId!;
-        let content: unknown[];
+        let document: PaperDocument | undefined;
+        const parts: string[] = [];
         if (newSession) {
-          content = [...(await this.documentContent(paper, docMode, req.textPages)), { type: "text", text: prompt }];
+          document = await this.paperDocument(paper, docMode, req.textPages);
+          parts.push(chatHistory(state.turns, turn.id));
           emit({ type: "status", status: "reading" });
-        } else {
-          content = [{ type: "text", text: prompt }];
         }
+        parts.push(prompt);
         turn.answer = [];
-        const run = await runClaudeTurn({
-          claude,
-          cwd: this.claudeCwd,
-          sessionId,
-          resume: !newSession,
-          systemPromptFile,
-          model: (req.model ?? settings.model) || undefined,
-          effort: settings.effort || undefined,
-          content,
+        const run = await this.ai.run(target, {
+          sessionId: newSession ? undefined : state.sessionId,
+          system,
+          document,
+          parts,
+          effort: settings.effort,
           signal: live.controller.signal,
           onEvent: (event) => {
-            if (event.type === "init") turn.model = event.model;
-            else if (event.type === "thinking") emit({ type: "status", status: "thinking" });
+            if (event.type === "init") {
+              if (event.model) turn.model = event.model;
+            } else if (event.type === "thinking") emit({ type: "status", status: "thinking" });
             else if (event.type === "writing") emit({ type: "status", status: "writing" });
             else if (event.type === "rate-limit") {
               this.lastRateLimit = event.rateLimit;
@@ -464,8 +417,8 @@ export class ChatService {
         });
         if (pendingUpdate) flushUpdate();
 
-        // Phiên cũ không còn (ví dụ đã xóa lịch sử Claude Code): mở phiên mới, gửi lại bài báo.
-        if (!newSession && attempt === 0 && !run.cancelled && isMissingSession(run)) {
+        // Phiên cũ không còn (ví dụ đã xóa lịch sử Claude Code hay Codex): mở phiên mới, gửi lại bài báo.
+        if (!newSession && attempt === 0 && !run.cancelled && isMissingAiSession(provider, run)) {
           newSession = true;
           continue;
         }
@@ -481,21 +434,22 @@ export class ChatService {
           turn.stopReason = run.result.stopReason;
           if (run.result.stopReason === "refusal") {
             turn.status = "error";
-            turn.error = { kind: "refusal", message: "Claude từ chối trả lời yêu cầu này. Hãy thử diễn đạt lại câu hỏi." };
+            turn.error = { kind: "refusal", message: t("{provider} từ chối trả lời yêu cầu này. Hãy thử diễn đạt lại câu hỏi.", { provider: providerName(provider) }) };
           } else {
             turn.status = "done";
           }
-          // Phiên chỉ được ghi nhận khi lượt mở phiên thành công; phiên cũ (nếu có) bỏ đi.
+          // Phiên chỉ được ghi nhận khi lượt mở phiên thành công; phiên cũ (nếu có, kể cả ở bên kia) bỏ đi.
           const previous = state.sessionId;
-          state.sessionId = run.sessionId ?? sessionId;
+          state.sessionId = run.sessionId;
+          state.provider = provider;
           state.docMode = docMode;
-          if (previous && previous !== state.sessionId) await deleteClaudeSession(this.claudeCwd, previous);
+          if (previous && previous !== state.sessionId) await this.ai.deleteSession(sessionProvider ?? "claude", previous);
         } else {
           turn.status = "error";
-          turn.error = classifyError(run);
+          turn.error = classifyAiError(provider, run);
         }
         // Phiên mới mở không thành công thì không dùng lại được: xóa bản ghi dở dang của nó.
-        if (newSession && state.sessionId !== sessionId) await deleteClaudeSession(this.claudeCwd, sessionId);
+        if (newSession && run.sessionId && state.sessionId !== run.sessionId) await this.ai.deleteSession(provider, run.sessionId);
         return turn;
       }
     } catch (error) {
@@ -510,7 +464,7 @@ export class ChatService {
       if (index >= 0) state.turns[index] = turn;
       await writeJson(chatPath, state).catch(() => {});
       this.#live.delete(paperId);
-      emit({ type: "done", turn, sessionId: state.sessionId });
+      emit({ type: "done", turn, sessionId: state.sessionId, provider: sessionProviderOf(state) });
     }
   }
 }

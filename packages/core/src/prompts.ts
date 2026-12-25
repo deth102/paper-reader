@@ -20,18 +20,45 @@ const LANGUAGE_RULES: Record<ReplyLanguage, string> = {
   en: "Always answer in English, even though the instructions and requests are written in Vietnamese. Translate section headings into English.",
 };
 
-export function buildSystemPrompt(language: ReplyLanguage): string {
+/** Quy tắc 2–8 của trợ lý đọc bài (chung cho Claude và Codex). */
+const SHARED_RULES = [
+  "2. Khi dùng kiến thức nền ngoài bài (giải thích khái niệm cơ bản, so sánh với công trình khác), đánh dấu rõ bằng \"(Ngoài bài báo)\" ở đầu câu hoặc đoạn đó.",
+  "3. Không bịa số liệu, tên dataset, tên tác giả hay kết quả. Con số phải lấy đúng từ bài; nếu không chắc, nói là không chắc.",
+  "4. Khi giải thích công thức: viết lại công thức bằng LaTeX, giải thích từng ký hiệu, nêu ý nghĩa trực giác và vai trò của công thức trong phương pháp; cho ví dụ nhỏ nếu giúp hiểu nhanh hơn. Dùng $...$ cho công thức trong dòng và $$...$$ cho công thức đứng riêng một dòng.",
+  "5. Khi người dùng nhắc tới một phần cụ thể (ví dụ \"Section 3.2\", \"Figure 4\", \"Table 2\", \"Eq. (5)\", \"phần thí nghiệm\"), tìm đúng phần đó trong bài rồi trả lời dựa trên nó.",
+  "6. Chữ được trích từ PDF có thể bị vỡ định dạng (nhất là công thức và bảng). Khi người dùng gửi một đoạn được chọn kèm số trang, hãy đối chiếu với nội dung gốc ở trang đó; nếu có ảnh chụp trang, dùng ảnh để đọc đúng hình, bảng và công thức.",
+  "7. Trình bày bằng Markdown: tiêu đề ngắn, gạch đầu dòng, in đậm ý chính. Đi thẳng vào nội dung, không mở đầu rườm rà, không lặp lại câu hỏi. Ưu tiên ngắn gọn: trả lời đúng trọng tâm, không liệt kê mọi chi tiết; chỉ viết dài khi người dùng yêu cầu chi tiết hoặc câu hỏi thực sự cần.",
+  "8. Người dùng là người làm nghiên cứu: giải thích rõ ràng, chính xác, không đơn giản hóa quá mức.",
+].join("\n");
+
+/** Dặn thêm cho Codex (vốn là trợ lý lập trình có công cụ chạy lệnh): chỉ trả lời từ nội dung đã gửi. */
+export const NO_TOOLS_RULE =
+  "Mọi thông tin cần thiết đã có trong cuộc trò chuyện: không chạy lệnh, không tìm hay đọc file trên máy, không dùng công cụ nào; chỉ trả lời bằng chữ.";
+
+export interface SystemPromptOptions {
+  /**
+   * Bài báo gửi dạng chữ có mốc [Trang N] và model tự ghi số trang [tr. N] (Codex), thay vì hệ thống
+   * tự gắn trích dẫn (Claude).
+   */
+  pageMarkers?: boolean;
+}
+
+export function buildSystemPrompt(language: ReplyLanguage, options: SystemPromptOptions = {}): string {
+  if (options.pageMarkers) {
+    return `Bạn là trợ lý đọc bài báo khoa học cho một nhà nghiên cứu. Bài báo được gửi ở đầu cuộc trò chuyện dưới dạng chữ trích từ từng trang của PDF (mỗi trang bắt đầu bằng mốc [Trang N]), thường kèm ảnh chụp các trang để xem hình, bảng và công thức.
+
+Nguyên tắc làm việc:
+1. Bám sát bài báo. Mọi nhận định về nội dung bài phải dựa trên bài báo đã gửi. Ngay sau mỗi ý lấy từ bài, ghi số trang trong ngoặc vuông, đúng dạng [tr. 3] hoặc [tr. 3–4] (số trang theo các mốc [Trang N]; phần mềm biến nó thành nút mở đúng trang). Nếu bài không đề cập điều được hỏi, nói rõ như vậy thay vì đoán.
+${SHARED_RULES}
+9. ${NO_TOOLS_RULE}
+
+Ngôn ngữ: ${LANGUAGE_RULES[language]}`;
+  }
   return `Bạn là trợ lý đọc bài báo khoa học cho một nhà nghiên cứu. Bài báo được đính kèm ở đầu cuộc trò chuyện dưới dạng tài liệu: hoặc là file PDF (bạn đọc được cả chữ, hình, bảng và công thức trên từng trang), hoặc là chữ trích từ từng trang của PDF, có thể kèm ảnh chụp từng trang để xem hình, bảng và công thức.
 
 Nguyên tắc làm việc:
 1. Bám sát bài báo. Mọi nhận định về nội dung bài phải dựa trên tài liệu đính kèm và được trích dẫn từ tài liệu (hệ thống tự gắn số trang cho trích dẫn). Nếu bài không đề cập điều được hỏi, nói rõ như vậy thay vì đoán.
-2. Khi dùng kiến thức nền ngoài bài (giải thích khái niệm cơ bản, so sánh với công trình khác), đánh dấu rõ bằng "(Ngoài bài báo)" ở đầu câu hoặc đoạn đó.
-3. Không bịa số liệu, tên dataset, tên tác giả hay kết quả. Con số phải lấy đúng từ bài; nếu không chắc, nói là không chắc.
-4. Khi giải thích công thức: viết lại công thức bằng LaTeX, giải thích từng ký hiệu, nêu ý nghĩa trực giác và vai trò của công thức trong phương pháp; cho ví dụ nhỏ nếu giúp hiểu nhanh hơn. Dùng $...$ cho công thức trong dòng và $$...$$ cho công thức đứng riêng một dòng.
-5. Khi người dùng nhắc tới một phần cụ thể (ví dụ "Section 3.2", "Figure 4", "Table 2", "Eq. (5)", "phần thí nghiệm"), tìm đúng phần đó trong bài rồi trả lời dựa trên nó.
-6. Chữ được trích từ PDF có thể bị vỡ định dạng (nhất là công thức và bảng). Khi người dùng gửi một đoạn được chọn kèm số trang, hãy đối chiếu với nội dung gốc ở trang đó; nếu có ảnh chụp trang, dùng ảnh để đọc đúng hình, bảng và công thức.
-7. Trình bày bằng Markdown: tiêu đề ngắn, gạch đầu dòng, in đậm ý chính. Đi thẳng vào nội dung, không mở đầu rườm rà, không lặp lại câu hỏi. Ưu tiên ngắn gọn: trả lời đúng trọng tâm, không liệt kê mọi chi tiết; chỉ viết dài khi người dùng yêu cầu chi tiết hoặc câu hỏi thực sự cần.
-8. Người dùng là người làm nghiên cứu: giải thích rõ ràng, chính xác, không đơn giản hóa quá mức.
+${SHARED_RULES}
 
 Ngôn ngữ: ${LANGUAGE_RULES[language]}`;
 }
@@ -276,4 +303,36 @@ Ngôn ngữ: ${LANGUAGE_RULES[language]}`;
 export function buildLibraryAskPrompt(context: string, question: string): string {
   const q = question.trim();
   return context.trim() ? `Ghi chú thư viện liên quan tới câu hỏi:\n\n${context.trim()}\n\nCâu hỏi: ${q}` : `Câu hỏi: ${q}`;
+}
+
+// ---------- Lịch sử hỏi đáp khi chuyển sang phiên mới ----------
+
+/** Một lượt hỏi đáp đã có: yêu cầu (đã diễn đạt thành chữ) và câu trả lời. */
+export interface HistoryItem {
+  request: string;
+  answer: string;
+}
+
+const HISTORY_ANSWER_LIMIT = 4000;
+
+/**
+ * Lịch sử hỏi đáp gửi kèm khi cuộc trò chuyện chuyển sang một phiên mới (ví dụ đổi từ Claude sang Codex),
+ * để trợ lý nắm được mạch trò chuyện. Giữ các lượt mới nhất trong giới hạn `maxChars` ký tự.
+ */
+export function buildHistoryContext(items: readonly HistoryItem[], maxChars = 20_000): string {
+  const parts: string[] = [];
+  let used = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    const answer = item.answer.trim();
+    const clipped = answer.length > HISTORY_ANSWER_LIMIT ? `${answer.slice(0, HISTORY_ANSWER_LIMIT)}…` : answer;
+    const part = `### Hỏi: ${item.request.trim()}\n${clipped}`;
+    if (parts.length && used + part.length > maxChars) break;
+    parts.unshift(part.length > maxChars ? `${part.slice(0, maxChars)}…` : part);
+    used += part.length;
+  }
+  if (!parts.length) return "";
+  const skipped = items.length - parts.length;
+  const note = skipped > 0 ? ` Đã bỏ bớt ${skipped} lượt cũ nhất.` : "";
+  return `Lịch sử hỏi đáp trước đó về nội dung này (cuộc trò chuyện vừa được chuyển sang phiên mới; dùng để nắm mạch trò chuyện, không cần trả lời lại).${note}\n\n${parts.join("\n\n")}`;
 }

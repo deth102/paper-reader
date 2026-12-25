@@ -6,6 +6,7 @@ import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "pdfjs-dist/web/pdf_viewer.css";
+import { t } from "../../../shared/i18n.ts";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 // pdf_viewer.mjs đọc thư viện lõi từ biến toàn cục này.
@@ -160,6 +161,21 @@ export class PdfView {
     this.setScale(Math.round(this.scale * factor * 100) / 100);
   }
 
+  /**
+   * Phóng to tới `scale`, giữ nguyên điểm `origin` (tọa độ trong khung xem) dưới ngón tay.
+   * `drawingDelay`: trong lúc chụm ngón, PDF.js chỉ giãn tạm hình đang có rồi vẽ lại sau ngần ấy ms.
+   * Trả về false nếu cỡ không đổi.
+   */
+  zoomTo(scale: number, origin: [number, number], drawingDelay = -1): boolean {
+    const viewer = this.#viewer;
+    if (!viewer || !this.doc) return false;
+    const current = viewer.currentScale;
+    const target = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+    if (!(current > 0) || Math.abs(target - current) < 0.01) return false;
+    viewer.updateScale({ scaleFactor: target / current, origin, drawingDelay });
+    return true;
+  }
+
   /** Chờ lớp chữ của trang được vẽ (tối đa `timeoutMs`). */
   waitForTextLayer(page: number, timeoutMs = 4000): Promise<boolean> {
     const div = this.pageDiv(page);
@@ -194,9 +210,9 @@ export class PdfView {
     return text;
   }
 
-  /** Ảnh chụp một trang (JPEG) với cạnh dài khoảng `longEdge` px, để Claude xem hình vẽ, bảng. */
+  /** Ảnh chụp một trang (JPEG) với cạnh dài khoảng `longEdge` px, để AI xem hình vẽ, bảng. */
   async pageImage(page: number, longEdge: number, quality = 0.72): Promise<Blob> {
-    if (!this.doc) throw new Error("Chưa mở bài báo.");
+    if (!this.doc) throw new Error(t("Chưa mở bài báo."));
     const pdfPage = await this.doc.getPage(page);
     const base = pdfPage.getViewport({ scale: 1 });
     const viewport = pdfPage.getViewport({ scale: longEdge / Math.max(base.width, base.height) });
@@ -206,7 +222,7 @@ export class PdfView {
     try {
       await pdfPage.render({ canvas, viewport, background: "#ffffff" }).promise;
       return await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Không chụp được ảnh trang."))), "image/jpeg", quality),
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error(t("Không chụp được ảnh trang.")))), "image/jpeg", quality),
       );
     } finally {
       // Giải phóng bộ nhớ của canvas ngay (trình duyệt giữ khá lâu nếu để tự dọn).

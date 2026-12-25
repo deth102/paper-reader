@@ -1,28 +1,30 @@
 /*
- * "Hỏi các bài": hỏi Claude về các bài trong một thư mục (gồm thư mục con) hoặc cả thư viện, dựa trên
- * đồ thị kiến thức và ghi chú đã lưu, không gửi lại PDF. Ngữ cảnh được tìm ngay trên máy (libraryContext.ts).
- * Mỗi phạm vi có một cuộc trò chuyện và một phiên Claude Code riêng (library-chat/<khóa>.json);
- * hỏi tiếp dùng --resume và chỉ gửi thêm những đoạn ghi chú chưa gửi.
+ * "Hỏi các bài": hỏi AI (Claude hoặc Codex) về các bài trong một thư mục (gồm thư mục con) hoặc cả thư viện,
+ * dựa trên đồ thị kiến thức và ghi chú đã lưu, không gửi lại PDF. Ngữ cảnh được tìm ngay trên máy (libraryContext.ts).
+ * Mỗi phạm vi có một cuộc trò chuyện và một phiên riêng (library-chat/<khóa>.json); hỏi tiếp thì nối tiếp phiên
+ * và chỉ gửi thêm những đoạn ghi chú chưa gửi. Đổi giữa Claude và Codex thì mở phiên mới kèm lịch sử hỏi đáp.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { buildLibraryAskPrompt, buildLibrarySystemPrompt } from "@paper-reader/core/prompts";
+import { buildHistoryContext, buildLibraryAskPrompt, buildLibrarySystemPrompt } from "@paper-reader/core/prompts";
+import { t } from "../shared/i18n.ts";
+import { answerToMarkdown } from "../shared/notes.ts";
 import {
   type AnswerBlock,
   type ErrorKind,
+  isValidModel,
   type LibraryChatInfo,
   type LibraryChatState,
   type LibraryContextPreview,
   type LibraryScope,
   type LibraryStats,
   type LibraryTurn,
-  MODEL_RE,
+  providerName,
   type StreamEvent,
 } from "../shared/types.ts";
-import type { ChatService } from "./chat.ts";
-import { classifyError, isMissingSession } from "./chat.ts";
-import { type ClaudeCommand, deleteClaudeSession, runClaudeTurn } from "./claudeCli.ts";
+import { classifyAiError, isMissingAiSession, missingProgramError } from "./ai.ts";
+import { type ChatService, sessionProviderOf } from "./chat.ts";
 import { RequestError } from "./errors.ts";
 import type { GraphService } from "./graph.ts";
 import { buildLibraryContext, hasContent, type LibrarySnapshot } from "./libraryContext.ts";
@@ -36,9 +38,8 @@ export interface LibraryChatDeps {
   dataDir: string;
   settings: SettingsStore;
   graphs: GraphService;
-  /** Dùng chung thư mục chạy Claude Code, file system prompt và thông tin hạn mức với trợ lý từng bài. */
+  /** Dùng chung lớp gọi AI (chat.ai) và thông tin hạn mức với trợ lý từng bài. */
   chat: ChatService;
-  locateClaude: () => Promise<ClaudeCommand | null>;
 }
 
 export interface LibraryTurnRequest {
@@ -55,7 +56,7 @@ export function parseScope(kind: unknown, path?: unknown): LibraryScope {
     const parts = parseRel(path);
     return parts.length ? { kind: "folder", path: parts.join("/") } : { kind: "all" };
   }
-  throw new RequestError("Phạm vi không hợp lệ.");
+  throw new RequestError(t("Phạm vi không hợp lệ."));
 }
 
 /** Khóa của phạm vi (không phân biệt hoa thường, như Windows). */
@@ -67,11 +68,20 @@ export function scopeKey(scope: LibraryScope): string {
 export function parseLibraryRequest(body: unknown): LibraryTurnRequest {
   const raw = (body ?? {}) as Record<string, unknown>;
   const question = typeof raw.question === "string" ? raw.question.trim().slice(0, 20_000) : "";
-  if (!question) throw new RequestError("Chưa có câu hỏi.");
+  if (!question) throw new RequestError(t("Chưa có câu hỏi."));
   const scopeRaw = (raw.scope ?? {}) as Record<string, unknown>;
   const req: LibraryTurnRequest = { question, scope: parseScope(scopeRaw.kind, scopeRaw.path) };
-  if (typeof raw.model === "string" && (raw.model === "" || MODEL_RE.test(raw.model))) req.model = raw.model;
+  if (isValidModel(raw.model)) req.model = raw.model;
   return req;
+}
+
+/** Lịch sử hỏi đáp đã xong (trừ lượt đang chạy), gửi kèm khi phải mở phiên mới. */
+function libraryHistory(turns: readonly LibraryTurn[], exceptId: string): string {
+  return buildHistoryContext(
+    turns
+      .filter((turn) => turn.id !== exceptId && turn.status === "done" && turn.answer.length > 0)
+      .map((turn) => ({ request: turn.question ?? "Câu hỏi", answer: answerToMarkdown(turn.answer) })), // i18n-skip: gửi cho AI
+  );
 }
 
 interface LiveTurn {
@@ -105,7 +115,7 @@ export class LibraryChatService {
       if (live?.turn.id === turn.id) Object.assign(turn, live.turn);
       else {
         turn.status = "error";
-        turn.error = { kind: "cancelled", message: "Lượt này bị gián đoạn." };
+        turn.error = { kind: "cancelled", message: t("Lượt này bị gián đoạn.") };
       }
     }
     return state;
@@ -159,10 +169,14 @@ export class LibraryChatService {
     return this.#live.has(scopeKey(scope));
   }
 
-  /** Xem trước các bài sẽ được gửi kèm câu hỏi (không gọi Claude). */
-  async preview(scope: LibraryScope, question: string): Promise<LibraryContextPreview> {
+  /**
+   * Xem trước các bài sẽ được gửi kèm câu hỏi (không gọi AI). `model`: model đang chọn; khác bên với phiên
+   * hiện tại thì lượt tới mở phiên mới (gửi lại đủ ghi chú).
+   */
+  async preview(scope: LibraryScope, question: string, model?: string): Promise<LibraryContextPreview> {
     const [state, snapshot] = await Promise.all([this.#read(scope), this.snapshot(scope)]);
-    const followUp = Boolean(state.sessionId);
+    const sessionProvider = sessionProviderOf(state);
+    const followUp = Boolean(sessionProvider) && (model === undefined || (await this.#deps.chat.ai.resolve(model)).provider === sessionProvider);
     const context = buildLibraryContext(snapshot, question, { sent: state.sent, followUp });
     return {
       papers: context.papers.map(({ score: _score, ...p }) => p),
@@ -189,28 +203,32 @@ export class LibraryChatService {
     return true;
   }
 
-  /** Bắt đầu cuộc trò chuyện mới: xóa lịch sử và bản ghi phiên Claude Code của phạm vi này. */
+  /** Bắt đầu cuộc trò chuyện mới: xóa lịch sử và bản ghi phiên (Claude Code hoặc Codex) của phạm vi này. */
   async reset(scope: LibraryScope): Promise<void> {
     const key = scopeKey(scope);
-    if (this.#live.has(key)) throw new RequestError("Đang có câu trả lời chạy dở; hãy dừng nó trước.", 409);
+    if (this.#live.has(key)) throw new RequestError(t("Đang có câu trả lời chạy dở; hãy dừng nó trước."), 409);
     const state = await this.#read(scope);
-    await deleteClaudeSession(this.#deps.chat.claudeCwd, state.sessionId);
+    if (state.sessionId) await this.#deps.chat.ai.deleteSession(sessionProviderOf(state)!, state.sessionId);
     await writeJson(this.#path(key), { version: 1, scope: key, turns: [] } satisfies LibraryChatState);
   }
 
   async runTurn(req: LibraryTurnRequest, listener?: Listener): Promise<LibraryTurn> {
     const key = scopeKey(req.scope);
     const path = this.#path(key);
-    if (this.#live.has(key)) throw new RequestError("Claude đang trả lời một câu hỏi khác ở đây.", 409);
+    if (this.#live.has(key)) throw new RequestError(t("Trợ lý đang trả lời một câu hỏi khác ở đây."), 409);
     const { chat, settings: settingsStore } = this.#deps;
     const snapshot = await this.snapshot(req.scope);
-    if (!snapshot.papers.length) throw new RequestError("Chưa có bài nào ở đây.");
+    if (!snapshot.papers.length) throw new RequestError(t("Chưa có bài nào ở đây."));
     if (!snapshot.papers.some(hasContent)) {
-      throw new RequestError("Các bài ở đây chưa có ghi chú hay đồ thị. Hãy tóm tắt hoặc hỏi đáp vài bài trước.");
+      throw new RequestError(t("Các bài ở đây chưa có ghi chú hay đồ thị. Hãy tóm tắt hoặc hỏi đáp vài bài trước."));
     }
     const state = await this.#read(req.scope);
     const settings = await settingsStore.get();
-    let newSession = !state.sessionId;
+    const target = await chat.ai.resolve(req.model ?? settings.model);
+    const { provider } = target;
+    const sessionProvider = sessionProviderOf(state);
+    // Đổi giữa Claude và Codex: mở phiên mới ở bên kia (gửi lại ghi chú kèm lịch sử hỏi đáp).
+    let newSession = !state.sessionId || sessionProvider !== provider;
     const previousPapers = [...state.turns].reverse().find((t) => t.status === "done" && t.papers.length)?.papers ?? [];
 
     const turn: LibraryTurn = {
@@ -221,6 +239,8 @@ export class LibraryChatService {
       status: "pending",
       papers: [],
       createdAt: new Date().toISOString(),
+      // Codex không báo tên model: ghi model đã chọn ("codex:<tên>").
+      ...(provider === "codex" ? { model: target.model } : {}),
     };
     const live: LiveTurn = { turn, status: "starting", controller: new AbortController(), listeners: new Set() };
     if (listener) live.listeners.add(listener);
@@ -249,18 +269,12 @@ export class LibraryChatService {
     };
 
     try {
-      const claude = await this.#deps.locateClaude();
-      if (!claude) {
+      if (!target.program) {
         turn.status = "error";
-        turn.error = {
-          kind: "claude-missing",
-          message:
-            "Không tìm thấy Claude Code trên máy. Cài extension Claude Code cho VS Code hoặc Claude Code CLI, đăng nhập bằng tài khoản Claude, rồi mở lại phần mềm.",
-        };
+        turn.error = missingProgramError(provider);
         return turn;
       }
-      const systemPromptFile = await chat.promptFile(`library-${settings.language}`, buildLibrarySystemPrompt(settings.language));
-      await mkdir(chat.claudeCwd, { recursive: true });
+      const system = { name: `library-${settings.language}`, text: buildLibrarySystemPrompt(settings.language) };
 
       for (let attempt = 0; ; attempt++) {
         const context = buildLibraryContext(snapshot, req.question, { sent: newSession ? {} : state.sent, followUp: !newSession });
@@ -271,21 +285,17 @@ export class LibraryChatService {
         else delete turn.fallback;
         emit({ type: "turn", turn });
 
-        const sessionId = newSession ? randomUUID() : state.sessionId!;
         turn.answer = [];
-        const run = await runClaudeTurn({
-          claude,
-          cwd: chat.claudeCwd,
-          sessionId,
-          resume: !newSession,
-          systemPromptFile,
-          model: (req.model ?? settings.model) || undefined,
-          effort: settings.effort || undefined,
-          content: [{ type: "text", text: buildLibraryAskPrompt(context.text, req.question) }],
+        const run = await chat.ai.run(target, {
+          sessionId: newSession ? undefined : state.sessionId,
+          system,
+          parts: [newSession ? libraryHistory(state.turns, turn.id) : "", buildLibraryAskPrompt(context.text, req.question)],
+          effort: settings.effort,
           signal: live.controller.signal,
           onEvent: (event) => {
-            if (event.type === "init") turn.model = event.model;
-            else if (event.type === "thinking") emit({ type: "status", status: "thinking" });
+            if (event.type === "init") {
+              if (event.model) turn.model = event.model;
+            } else if (event.type === "thinking") emit({ type: "status", status: "thinking" });
             else if (event.type === "writing") emit({ type: "status", status: "writing" });
             else if (event.type === "rate-limit") {
               chat.lastRateLimit = event.rateLimit;
@@ -298,8 +308,8 @@ export class LibraryChatService {
         });
         if (pendingUpdate) flushUpdate();
 
-        // Phiên cũ không còn (ví dụ đã xóa lịch sử Claude Code): mở phiên mới, gửi lại ghi chú.
-        if (!newSession && attempt === 0 && !run.cancelled && isMissingSession(run)) {
+        // Phiên cũ không còn (ví dụ đã xóa lịch sử Claude Code hay Codex): mở phiên mới, gửi lại ghi chú.
+        if (!newSession && attempt === 0 && !run.cancelled && isMissingAiSession(provider, run)) {
           newSession = true;
           continue;
         }
@@ -315,24 +325,26 @@ export class LibraryChatService {
           turn.stopReason = run.result.stopReason;
           if (run.result.stopReason === "refusal") {
             turn.status = "error";
-            turn.error = { kind: "refusal", message: "Claude từ chối trả lời yêu cầu này. Hãy thử diễn đạt lại câu hỏi." };
+            turn.error = { kind: "refusal", message: t("{provider} từ chối trả lời yêu cầu này. Hãy thử diễn đạt lại câu hỏi.", { provider: providerName(provider) }) };
           } else {
             turn.status = "done";
           }
           const previous = state.sessionId;
-          state.sessionId = run.sessionId ?? sessionId;
+          state.sessionId = run.sessionId;
+          state.provider = provider;
           // Ghi nhớ các đoạn đã gửi trong phiên này để lần sau không gửi lại.
           const sent = newSession ? {} : { ...(state.sent ?? {}) };
           for (const [id, hashes] of Object.entries(context.sentChunks)) {
             sent[id] = [...new Set([...(sent[id] ?? []), ...hashes])].slice(-400);
           }
           state.sent = sent;
-          if (previous && previous !== state.sessionId) await deleteClaudeSession(chat.claudeCwd, previous);
+          if (previous && previous !== state.sessionId) await chat.ai.deleteSession(sessionProvider ?? "claude", previous);
         } else {
           turn.status = "error";
-          turn.error = classifyError(run);
+          turn.error = classifyAiError(provider, run);
         }
-        if (newSession && state.sessionId !== sessionId) await deleteClaudeSession(chat.claudeCwd, sessionId);
+        // Phiên mới mở không thành công thì không dùng lại được: xóa bản ghi dở dang của nó.
+        if (newSession && run.sessionId && state.sessionId !== run.sessionId) await chat.ai.deleteSession(provider, run.sessionId);
         return turn;
       }
     } catch (error) {
@@ -347,7 +359,7 @@ export class LibraryChatService {
       if (index >= 0) state.turns[index] = turn;
       await writeJson(path, state).catch(() => {});
       this.#live.delete(key);
-      emit({ type: "done", turn, sessionId: state.sessionId });
+      emit({ type: "done", turn, sessionId: state.sessionId, provider: sessionProviderOf(state) });
     }
   }
 }

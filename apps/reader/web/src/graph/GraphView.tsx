@@ -1,12 +1,14 @@
 /*
  * Màn hình Đồ thị: chọn phạm vi ở bên trái (cả thư viện, một thư mục, một bài), đồ thị tương tác ở giữa,
  * bên phải là "Chi tiết" (bài hay khái niệm đang chọn) và "Hỏi" (hỏi các bài trong thư mục).
+ * Màn hình hẹp (iPad dựng đứng): hai cột bên thành ngăn kéo, mở bằng nút trên thanh đồ thị.
  */
 import type { Ref } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { GraphOverviewResponse } from "../../../shared/graph.ts";
 import { CONCEPT_KIND_LABELS } from "../../../shared/graph.ts";
 import { type GraphView as GraphViewData, VIEW_RELATION_LABELS, type ViewNode } from "../../../shared/graphView.ts";
+import { t } from "../../../shared/i18n.ts";
 import { type LibraryInfo, type LibraryScope, type PaperRecord, shortModelName } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { onServerEvent } from "../events.ts";
@@ -18,6 +20,7 @@ import { GraphCell } from "../library/PaperList.tsx";
 import { graphModelSetting } from "./paperGraph.ts";
 import { PlanFooter } from "../settings/ClaudeStatus.tsx";
 import { showToast, useStore } from "../store.ts";
+import { useNarrow, useTouchFirst } from "../touch.ts";
 import { EmptyState, Flag, Spinner } from "../ui.tsx";
 import { foldText } from "../util.ts";
 import { type GraphScope, openPaper, selectPaper, setFolder, setGraphPanel, setGraphScope, showLibrary, workspace } from "../workspace.ts";
@@ -45,42 +48,42 @@ function PaperDetails({ node, paper, inPaperScope }: { node: ViewNode; paper?: P
   return (
     <div class="detail">
       <div class="detail-kicker">
-        <Flag color={folderColor(folder)} small /> {folder ? folder.replaceAll("/", " › ") : "Chưa xếp thư mục"}
+        <Flag color={folderColor(folder)} small /> {folder ? folder.replaceAll("/", " › ") : t("Chưa xếp thư mục")}
       </div>
       <h2 class="detail-title">{paper?.title ?? node.label}</h2>
       {(node.authors || node.year) && <div class="detail-sub">{[node.authors, node.year].filter(Boolean).join(" — ")}</div>}
       {node.oneLiner && <p class="detail-text">{node.oneLiner}</p>}
       <dl class="pv-stats">
-        <dt>Đồ thị</dt>
-        <dd>{paper ? <GraphCell paper={paper} /> : node.hasGraph ? "Có" : "Chưa có"}</dd>
-        <dt>Nối với</dt>
-        <dd>{node.degree} điểm</dd>
+        <dt>{t("Đồ thị")}</dt>
+        <dd>{paper ? <GraphCell paper={paper} /> : node.hasGraph ? t("Có") : t("Chưa có")}</dd>
+        <dt>{t("Nối với")}</dt>
+        <dd>{t("{n} điểm", { n: node.degree })}</dd>
         {paper?.turns ? (
           <>
-            <dt>Hỏi đáp</dt>
-            <dd>{paper.turns} lượt</dd>
+            <dt>{t("Hỏi đáp")}</dt>
+            <dd>{t("{n} lượt", { n: paper.turns })}</dd>
           </>
         ) : null}
       </dl>
       <div class="detail-actions">
         <button class="btn is-primary" onClick={() => openPaper(id, { title: paper?.title ?? node.label })}>
-          <Icon name="book-open" size={16} /> Đọc
+          <Icon name="book-open" size={16} /> {t("Đọc")}
         </button>
         {!inPaperScope && (
           <button class="btn" onClick={() => setGraphScope({ kind: "paper", id })}>
-            <Icon name="crosshair" size={16} /> Chỉ bài này
+            <Icon name="crosshair" size={16} /> {t("Chỉ bài này")}
           </button>
         )}
         <button
           class="btn"
-          title="Hiện bài trong tab Thư viện"
+          title={t("Hiện bài trong tab Thư viện")}
           onClick={() => {
             setFolder(folder ? { kind: "folder", path: folder } : { kind: "unfiled" });
             selectPaper(id);
             showLibrary();
           }}
         >
-          <Icon name="library" size={16} /> Trong thư viện
+          <Icon name="library" size={16} /> {t("Trong thư viện")}
         </button>
       </div>
     </div>
@@ -94,7 +97,7 @@ function ConceptDetails({ node, view, onPick }: { node: ViewNode; view: GraphVie
     .map((e) => {
       const other = byId.get(e.source === node.id ? e.target : e.source);
       const outgoing = e.source === node.id;
-      return other ? { other, relation: VIEW_RELATION_LABELS[e.relation], outgoing, inferred: e.inferred } : null;
+      return other ? { other, relation: t(VIEW_RELATION_LABELS[e.relation]), outgoing, inferred: e.inferred } : null;
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
   const papers = links.filter((l) => l.other.type === "paper");
@@ -102,17 +105,17 @@ function ConceptDetails({ node, view, onPick }: { node: ViewNode; view: GraphVie
   return (
     <div class="detail">
       <div class="detail-kicker">
-        <span class="kind-dot" style={{ "--c": kindColor(node.kind) }} /> {node.kind ? CONCEPT_KIND_LABELS[node.kind] : "Khái niệm"}
-        {node.papers ? ` · ${node.papers} bài` : ""}
+        <span class="kind-dot" style={{ "--c": kindColor(node.kind) }} /> {node.kind ? t(CONCEPT_KIND_LABELS[node.kind]) : t("Khái niệm")}
+        {node.papers ? ` · ${t("{n} bài", { n: node.papers })}` : ""}
       </div>
       <h2 class="detail-title">{node.label}</h2>
-      {node.aliases?.length ? <div class="detail-sub">Còn gọi là: {node.aliases.join(", ")}</div> : null}
+      {node.aliases?.length ? <div class="detail-sub">{t("Còn gọi là: {aliases}", { aliases: node.aliases.join(", ") })}</div> : null}
       {node.definition && <p class="detail-text">{node.definition}</p>}
       {papers.length > 0 && (
         <div class="detail-group">
-          <div class="detail-group-title">Bài có khái niệm này</div>
+          <div class="detail-group-title">{t("Bài có khái niệm này")}</div>
           {papers.map((l) => (
-            <button class="detail-link" onClick={() => onPick(l.other.id)} onDblClick={() => openPaper(l.other.paperId!, { title: l.other.label })} title="Bấm để chọn, bấm đúp để mở bài">
+            <button class="detail-link" onClick={() => onPick(l.other.id)} onDblClick={() => openPaper(l.other.paperId!, { title: l.other.label })} title={t("Bấm để chọn, bấm đúp để mở bài")}>
               <Icon name="file-text" size={14} />
               <span class="detail-link-label">{l.other.label}</span>
               <span class="detail-link-rel">{l.relation}</span>
@@ -122,9 +125,9 @@ function ConceptDetails({ node, view, onPick }: { node: ViewNode; view: GraphVie
       )}
       {concepts.length > 0 && (
         <div class="detail-group">
-          <div class="detail-group-title">Liên quan</div>
+          <div class="detail-group-title">{t("Liên quan")}</div>
           {concepts.map((l) => (
-            <button class={`detail-link${l.inferred ? " is-inferred" : ""}`} onClick={() => onPick(l.other.id)} title={l.inferred ? "Suy ra (bài không viết thẳng ra)" : undefined}>
+            <button class={`detail-link${l.inferred ? " is-inferred" : ""}`} onClick={() => onPick(l.other.id)} title={l.inferred ? t("Suy ra (bài không viết thẳng ra)") : undefined}>
               <span class="kind-dot" style={{ "--c": kindColor(l.other.kind) }} />
               <span class="detail-link-rel">{l.outgoing ? l.relation : `← ${l.relation}`}</span>
               <span class="detail-link-label">{l.other.label}</span>
@@ -137,12 +140,13 @@ function ConceptDetails({ node, view, onPick }: { node: ViewNode; view: GraphVie
 }
 
 function ScopeDetails({ scope, view, overview, onBuilt }: { scope: LibraryScope; view: GraphViewData | null; overview: GraphOverviewResponse | null; onBuilt(): void }) {
+  const touch = useTouchFirst();
   const [sending, setSending] = useState(false);
   const buildAll = async () => {
     setSending(true);
     try {
       const { count } = await api.buildAllGraphs(graphModelSetting(), scope);
-      showToast(count ? `Đã xếp ${count} bài vào hàng đợi dựng đồ thị.` : "Không có bài nào cần dựng.");
+      showToast(count ? t("Đã xếp {n} bài vào hàng đợi dựng đồ thị.", { n: count }) : t("Không có bài nào cần dựng."));
       onBuilt();
     } catch (error) {
       showToast((error as Error).message, { kind: "error" });
@@ -154,57 +158,61 @@ function ScopeDetails({ scope, view, overview, onBuilt }: { scope: LibraryScope;
     <div class="detail">
       <div class="detail-kicker">
         {scope.kind === "folder" ? <Flag color={folderColor(scope.path)} small /> : <Icon name={scope.kind === "all" ? "files" : "inbox"} size={14} />}
-        {scope.kind === "folder" ? "Đồ thị thư mục" : "Đồ thị"}
+        {scope.kind === "folder" ? t("Đồ thị thư mục") : t("Đồ thị")}
       </div>
       <h2 class="detail-title">{scopeLabel(scope)}</h2>
       {view && (
         <dl class="pv-stats">
-          <dt>Bài báo</dt>
+          <dt>{t("tiêu đề|Bài báo")}</dt>
           <dd>{view.papers}</dd>
-          <dt>Có đồ thị</dt>
+          <dt>{t("Có đồ thị")}</dt>
           <dd>{view.papersWithGraph}</dd>
-          <dt>Khái niệm</dt>
+          <dt>{t("tiêu đề|Khái niệm")}</dt>
           <dd>
             {view.concepts}
-            {view.hiddenConcepts > 0 && <span class="is-muted"> ({view.hiddenConcepts} đang ẩn)</span>}
+            {view.hiddenConcepts > 0 && <span class="is-muted"> ({t("{n} đang ẩn", { n: view.hiddenConcepts })})</span>}
           </dd>
         </dl>
       )}
       {overview?.running && (
         <div class="detail-job">
-          <Spinner /> Đang dựng: {overview.running.title}
-          {overview.queued > 0 && ` (còn ${overview.queued} bài chờ)`}
+          <Spinner /> {t("Đang dựng: {title}", { title: overview.running.title })}
+          {overview.queued > 0 && ` (${t("còn {n} bài chờ", { n: overview.queued })})`}
           <button class="btn is-small" onClick={() => void api.cancelGraphs().then(onBuilt)}>
-            Hủy
+            {t("Hủy")}
           </button>
         </div>
       )}
       {!overview?.running && (overview?.candidates ?? 0) > 0 && (
         <div class="detail-build">
           <p class="detail-text">
-            {overview!.candidates} bài đã tóm tắt hoặc hỏi đáp nhưng chưa có đồ thị. Claude dựng từ ghi chú đã lưu (không gửi lại PDF).
+            {t("{n} bài đã tóm tắt hoặc hỏi đáp nhưng chưa có đồ thị. AI dựng từ ghi chú đã lưu (không gửi lại PDF).", { n: overview!.candidates })}
           </p>
           <div class="detail-actions">
-            <button class="btn" disabled={sending} onClick={() => void buildAll()} title="Model dựng đồ thị đổi được trong Cài đặt">
-              <Icon name="waypoints" size={16} /> Dựng cho {overview!.candidates} bài
+            <button class="btn" disabled={sending} onClick={() => void buildAll()} title={t("Model dựng đồ thị đổi được trong Cài đặt")}>
+              <Icon name="waypoints" size={16} /> {t("Dựng cho {n} bài", { n: overview!.candidates })}
             </button>
-            <span class="detail-note">bằng {shortModelName(graphModelSetting()) || "model mặc định"}</span>
+            <span class="detail-note">{t("bằng {model}", { model: shortModelName(graphModelSetting()) || t("model mặc định") })}</span>
           </div>
         </div>
       )}
       {overview && overview.topics.length > 0 && (
         <div class="detail-group">
-          <div class="detail-group-title">Chủ đề</div>
+          <div class="detail-group-title">{t("Chủ đề")}</div>
           <div class="topics">
-            {overview.topics.slice(0, 14).map((t) => (
+            {overview.topics.slice(0, 14).map((topic) => (
               <span class="topic">
-                {t.label} <span class="topic-count">{t.papers}</span>
+                {topic.label} <span class="topic-count">{topic.papers}</span>
               </span>
             ))}
           </div>
         </div>
       )}
-      <p class="detail-hint">Bấm vào một điểm để xem chi tiết, bấm đúp vào bài để mở. Lăn chuột để phóng to, kéo nền để di chuyển.</p>
+      <p class="detail-hint">
+        {touch
+          ? t("Chạm vào một điểm để xem chi tiết, chạm hai lần vào bài để mở. Chụm hai ngón để phóng to, kéo nền để di chuyển.")
+          : t("Bấm vào một điểm để xem chi tiết, bấm đúp vào bài để mở. Lăn chuột để phóng to, kéo nền để di chuyển.")}
+      </p>
     </div>
   );
 }
@@ -214,23 +222,23 @@ function Legend({ view, boxRef }: { view: GraphViewData; boxRef: Ref<HTMLDivElem
   const inferred = view.edges.some((e) => e.inferred);
   const ungraphed = view.nodes.some((n) => n.type === "paper" && !n.hasGraph);
   return (
-    <div class="legend" aria-label="Chú giải" ref={boxRef}>
+    <div class="legend" aria-label={t("Chú giải")} ref={boxRef}>
       <span class="legend-item">
-        <span class="legend-dot is-paper" /> Bài báo
+        <span class="legend-dot is-paper" /> {t("Bài báo")}
       </span>
       {ungraphed && (
         <span class="legend-item">
-          <span class="legend-dot is-paper is-hollow" /> Chưa có đồ thị
+          <span class="legend-dot is-paper is-hollow" /> {t("Chưa có đồ thị")}
         </span>
       )}
       {KIND_ORDER.filter((k) => kinds.has(k)).map((k) => (
         <span class="legend-item" key={k}>
-          <span class="legend-dot" style={{ "--c": KIND_COLORS[k] }} /> {CONCEPT_KIND_LABELS[k]}
+          <span class="legend-dot" style={{ "--c": KIND_COLORS[k] }} /> {t(CONCEPT_KIND_LABELS[k])}
         </span>
       ))}
       {inferred && (
         <span class="legend-item">
-          <span class="legend-line" /> suy ra
+          <span class="legend-line" /> {t("suy ra")}
         </span>
       )}
     </div>
@@ -257,6 +265,9 @@ export function GraphView({ visible }: { visible: boolean }) {
   const viewKey = useRef("");
   const legendRef = useRef<HTMLDivElement>(null);
   const hasLegend = !!view && view.nodes.length > 0;
+  const narrow = useNarrow();
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);
 
   const treeScope = treeScopeOf(scope, info);
   const scopePaper = scope.kind === "paper" ? info?.papers.find((p) => p.id === scope.id) : undefined;
@@ -280,8 +291,22 @@ export function GraphView({ visible }: { visible: boolean }) {
 
   useEffect(() => {
     graphRef.current?.setActive(visible);
-    if (visible) document.title = "Đồ thị · Paper Reader";
+    if (visible) document.title = t("Đồ thị · Paper Reader");
   }, [visible]);
+
+  // Màn hình rộng ra (xoay ngang): hai cột bên cố định, không còn ngăn kéo.
+  useEffect(() => {
+    if (narrow) return;
+    setTreeOpen(false);
+    setSideOpen(false);
+  }, [narrow]);
+  // Màn hình hẹp: chọn một điểm thì mở ngăn kéo chi tiết; mở màn hình để hỏi thì mở ngăn kéo hỏi đáp.
+  useEffect(() => {
+    if (narrow && selectedId) setSideOpen(true);
+  }, [selectedId]);
+  useEffect(() => {
+    if (narrow && w.graphPanel === "ask") setSideOpen(true);
+  }, [w.graphPanel]);
 
   // Đổi phạm vi: bỏ chọn, về chế độ "tự động" của bộ lọc khái niệm dùng chung.
   useEffect(() => {
@@ -317,10 +342,11 @@ export function GraphView({ visible }: { visible: boolean }) {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const off = onServerEvent((event) => {
-      if (event.type === "settings") return;
+      // Chỉ thư viện và đồ thị đổi mới cần tải lại (cài đặt, "Dùng trên iPad"… thì không).
+      if (event.type !== "graph" && event.type !== "library") return;
       if (event.type === "graph" && scope.kind === "paper" && event.paperId !== scope.id) return;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setTick((t) => t + 1), 500);
+      timer = setTimeout(() => setTick((n) => n + 1), 500);
     });
     return () => {
       off();
@@ -384,10 +410,10 @@ export function GraphView({ visible }: { visible: boolean }) {
     overlay = (
       <EmptyState
         icon="triangle-exclamation-point"
-        title="Không tải được đồ thị"
+        title={t("Không tải được đồ thị")}
         actions={
-          <button class="btn" onClick={() => setTick((t) => t + 1)}>
-            <Icon name="refresh-cw" size={15} /> Thử lại
+          <button class="btn" onClick={() => setTick((n) => n + 1)}>
+            <Icon name="refresh-cw" size={15} /> {t("Thử lại")}
           </button>
         }
       >
@@ -396,8 +422,8 @@ export function GraphView({ visible }: { visible: boolean }) {
     );
   } else if (view && view.papers === 0) {
     overlay = (
-      <EmptyState icon="inbox" title="Chưa có bài nào ở đây">
-        Chọn thư mục khác ở cột bên trái, hoặc thêm bài ở tab Thư viện.
+      <EmptyState icon="inbox" title={t("Chưa có bài nào ở đây")}>
+        {t("Chọn thư mục khác ở cột bên trái, hoặc thêm bài ở tab Thư viện.")}
       </EmptyState>
     );
   } else if (view && view.papersWithGraph === 0) {
@@ -405,45 +431,50 @@ export function GraphView({ visible }: { visible: boolean }) {
       scope.kind === "paper" ? (
         <EmptyState
           icon="waypoints"
-          title="Bài này chưa có đồ thị"
+          title={t("Bài này chưa có đồ thị")}
           actions={
             <button class="btn is-primary" onClick={() => openPaper(scope.id, { title: scopePaper?.title })}>
-              <Icon name="book-open" size={16} /> Mở bài để hỏi
+              <Icon name="book-open" size={16} /> {t("Mở bài để hỏi")}
             </button>
           }
         >
-          Đồ thị nhỏ tự dựng sau câu trả lời đầu tiên khi bạn hỏi về bài (tắt được trong Cài đặt).
+          {t("Đồ thị nhỏ tự dựng sau câu trả lời đầu tiên khi bạn hỏi về bài (tắt được trong Cài đặt).")}
         </EmptyState>
       ) : (
-        <EmptyState icon="waypoints" title="Chưa bài nào ở đây có đồ thị">
-          Mở một bài và hỏi Claude: đồ thị nhỏ của bài tự dựng sau câu trả lời đầu tiên. Các bài dùng chung khái niệm sẽ nối với nhau thành đồ thị lớn
-          của thư mục.
+        <EmptyState icon="waypoints" title={t("Chưa bài nào ở đây có đồ thị")}>
+          {t("Mở một bài và hỏi AI: đồ thị nhỏ của bài tự dựng sau câu trả lời đầu tiên. Các bài dùng chung khái niệm sẽ nối với nhau thành đồ thị lớn của thư mục.")}
         </EmptyState>
       );
   }
 
-  const title = scope.kind === "paper" ? (scopePaper?.title ?? "Bài báo") : scopeLabel(scope);
+  const title = scope.kind === "paper" ? (scopePaper?.title ?? t("Bài báo")) : scopeLabel(scope);
 
   return (
-    <div class="graph-screen">
+    <div class={`graph-screen${narrow && treeOpen ? " is-tree-open" : ""}${narrow && sideOpen ? " is-side-open" : ""}`}>
       {info && (
         <FolderTree
           info={info}
           selected={treeScope}
-          onSelect={(s) => setGraphScope(s)}
-          label="Phạm vi đồ thị"
+          onSelect={(s) => {
+            setGraphScope(s);
+            setTreeOpen(false);
+          }}
+          label={t("Phạm vi đồ thị")}
           footer={<PlanFooter />}
         >
           {listPapers.length > 0 && (
             <div class="scope-papers">
-              <div class="scope-papers-title">Bài trong {scopeLabel(treeScope).toLowerCase() === "tất cả bài" ? "thư viện" : `“${scopeLabel(treeScope)}”`}</div>
+              <div class="scope-papers-title">{treeScope.kind === "all" ? t("Bài trong thư viện") : t("Bài trong “{name}”", { name: scopeLabel(treeScope) })}</div>
               {listPapers.map((p) => (
                 <button
                   key={p.id}
                   data-id={p.id}
                   class={`scope-paper${scope.kind === "paper" && scope.id === p.id ? " is-selected" : ""}`}
                   title={p.title}
-                  onClick={() => setGraphScope(scope.kind === "paper" && scope.id === p.id ? treeScope : { kind: "paper", id: p.id })}
+                  onClick={() => {
+                    setGraphScope(scope.kind === "paper" && scope.id === p.id ? treeScope : { kind: "paper", id: p.id });
+                    setTreeOpen(false);
+                  }}
                 >
                   <Icon name={p.concepts ? "waypoints" : "file-text"} size={14} />
                   <span>{p.title}</span>
@@ -453,11 +484,17 @@ export function GraphView({ visible }: { visible: boolean }) {
           )}
         </FolderTree>
       )}
-      <section class="graph-main" aria-label={`Đồ thị: ${title}`}>
+      {narrow && treeOpen && <div class="drawer-scrim" aria-hidden="true" onClick={() => setTreeOpen(false)} />}
+      <section class="graph-main" aria-label={t("Đồ thị: {title}", { title })}>
         <div class="graph-bar">
           <div class="graph-title">
+            {narrow && (
+              <button class="icon-btn drawer-toggle" title={t("Phạm vi đồ thị")} aria-label={t("Hiện phạm vi đồ thị")} aria-expanded={treeOpen} onClick={() => setTreeOpen((open) => !open)}>
+                <Icon name="panel-left-open" size={18} />
+              </button>
+            )}
             {scope.kind === "paper" && (
-              <button class="icon-btn" title="Về đồ thị thư mục" aria-label="Về đồ thị thư mục" onClick={() => setGraphScope(treeScope)}>
+              <button class="icon-btn" title={t("Về đồ thị thư mục")} aria-label={t("Về đồ thị thư mục")} onClick={() => setGraphScope(treeScope)}>
                 <Icon name="chevron-left" size={17} />
               </button>
             )}
@@ -466,9 +503,13 @@ export function GraphView({ visible }: { visible: boolean }) {
               {view && (
                 <div class="meta">
                   {scope.kind === "paper"
-                    ? `${view.concepts} khái niệm`
-                    : `${view.papers} bài · ${view.papersWithGraph} có đồ thị · ${view.concepts} khái niệm`}
-                  {loading && " · đang tải…"}
+                    ? t("{n} khái niệm", { n: view.concepts })
+                    : t("{papers} · {graphs} có đồ thị · {concepts}", {
+                        papers: t("{n} bài", { n: view.papers }),
+                        graphs: view.papersWithGraph,
+                        concepts: t("{n} khái niệm", { n: view.concepts }),
+                      })}
+                  {loading && ` · ${t("đang tải…")}`}
                 </div>
               )}
             </div>
@@ -479,8 +520,8 @@ export function GraphView({ visible }: { visible: boolean }) {
               <input
                 type="search"
                 value={query}
-                placeholder="Tìm khái niệm, bài"
-                aria-label="Tìm trong đồ thị"
+                placeholder={t("Tìm khái niệm, bài")}
+                aria-label={t("Tìm trong đồ thị")}
                 onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && matches[0]) pick(matches[0].id);
@@ -490,46 +531,64 @@ export function GraphView({ visible }: { visible: boolean }) {
               {query && <span class="search-count">{matches.length}</span>}
             </label>
             {scope.kind !== "paper" && view && view.papersWithGraph > 1 && (
-              <label class="toggle is-compact" title="Chỉ giữ các khái niệm có ở từ 2 bài trở lên (thư mục lớn tự bật)">
+              <label class="toggle is-compact" title={t("Chỉ giữ các khái niệm có ở từ 2 bài trở lên (thư mục lớn tự bật)")}>
                 <input type="checkbox" role="switch" checked={view.sharedOnly} onChange={(e) => setShared((e.target as HTMLInputElement).checked)} />
                 <span class="toggle-track" aria-hidden="true">
                   <span class="toggle-thumb" />
                 </span>
-                <span>Chỉ khái niệm dùng chung</span>
+                <span>{t("Chỉ khái niệm dùng chung")}</span>
               </label>
             )}
-            <div class="btn-group" role="group" aria-label="Thu phóng">
-              <button class="icon-btn" title="Thu nhỏ (−)" aria-label="Thu nhỏ" onClick={() => graphRef.current?.zoomBy(0.8)}>
+            <div class="btn-group" role="group" aria-label={t("Thu phóng")}>
+              <button class="icon-btn" title={t("Thu nhỏ (−)")} aria-label={t("Thu nhỏ")} onClick={() => graphRef.current?.zoomBy(0.8)}>
                 <Icon name="zoom-out" size={16} />
               </button>
-              <button class="icon-btn" title="Phóng to (+)" aria-label="Phóng to" onClick={() => graphRef.current?.zoomBy(1.25)}>
+              <button class="icon-btn" title={t("Phóng to (+)")} aria-label={t("Phóng to")} onClick={() => graphRef.current?.zoomBy(1.25)}>
                 <Icon name="zoom-in" size={16} />
               </button>
-              <button class="icon-btn" title="Vừa màn hình (0)" aria-label="Vừa màn hình" onClick={() => graphRef.current?.fit(true)}>
+              <button class="icon-btn" title={t("Vừa màn hình (0)")} aria-label={t("Vừa màn hình")} onClick={() => graphRef.current?.fit(true)}>
                 <Icon name="maximize" size={16} />
               </button>
             </div>
+            {narrow && (
+              <button
+                class="icon-btn drawer-toggle"
+                title={t("Chi tiết và hỏi đáp")}
+                aria-label={t("Hiện chi tiết và hỏi đáp")}
+                aria-expanded={sideOpen}
+                onClick={() => setSideOpen((open) => !open)}
+              >
+                <Icon name="panel-right-open" size={18} />
+              </button>
+            )}
           </div>
         </div>
         <div class="graph-stage">
           <div class="graph-canvas-wrap" ref={containerRef} />
           {loading && !view && (
             <div class="graph-overlay is-plain">
-              <Spinner label="Đang tải đồ thị" />
+              <Spinner label={t("Đang tải đồ thị")} />
             </div>
           )}
           {overlay && <div class="graph-overlay">{overlay}</div>}
           {view && hasLegend && <Legend view={view} boxRef={legendRef} />}
         </div>
       </section>
-      <aside class="graph-side" aria-label="Chi tiết và hỏi đáp">
-        <div class="seg" role="tablist" aria-label="Khung bên phải">
-          <button role="tab" aria-selected={w.graphPanel === "details"} class={w.graphPanel === "details" ? "is-active" : ""} onClick={() => setGraphPanel("details")}>
-            <Icon name="info" size={15} /> Chi tiết
-          </button>
-          <button role="tab" aria-selected={w.graphPanel === "ask"} class={w.graphPanel === "ask" ? "is-active" : ""} onClick={() => setGraphPanel("ask")}>
-            <Icon name="messages-square" size={15} /> Hỏi
-          </button>
+      <aside class="graph-side" aria-label={t("Chi tiết và hỏi đáp")}>
+        <div class="graph-side-head">
+          <div class="seg" role="tablist" aria-label={t("Khung bên phải")}>
+            <button role="tab" aria-selected={w.graphPanel === "details"} class={w.graphPanel === "details" ? "is-active" : ""} onClick={() => setGraphPanel("details")}>
+              <Icon name="info" size={15} /> {t("Chi tiết")}
+            </button>
+            <button role="tab" aria-selected={w.graphPanel === "ask"} class={w.graphPanel === "ask" ? "is-active" : ""} onClick={() => setGraphPanel("ask")}>
+              <Icon name="messages-square" size={15} /> {t("Hỏi")}
+            </button>
+          </div>
+          {narrow && (
+            <button class="icon-btn drawer-close" title={t("Đóng")} aria-label={t("Đóng chi tiết và hỏi đáp")} onClick={() => setSideOpen(false)}>
+              <Icon name="x" size={17} />
+            </button>
+          )}
         </div>
         <div class="graph-side-body">
           {w.graphPanel === "details" ? (
@@ -544,30 +603,30 @@ export function GraphView({ visible }: { visible: boolean }) {
                 <PaperDetails node={scopePaperNode} paper={papersById.get(scope.id)} inPaperScope />
               ) : scope.kind === "paper" ? (
                 <div class="detail">
-                  <p class="detail-hint">Bấm vào một điểm để xem chi tiết.</p>
+                  <p class="detail-hint">{t("Bấm vào một điểm để xem chi tiết.")}</p>
                 </div>
               ) : (
-                <ScopeDetails scope={scope} view={view} overview={overview} onBuilt={() => setTick((t) => t + 1)} />
+                <ScopeDetails scope={scope} view={view} overview={overview} onBuilt={() => setTick((n) => n + 1)} />
               )}
             </div>
           ) : scope.kind === "paper" ? (
             <div class="graph-details">
               <EmptyState
                 icon="message-circle-question-mark"
-                title="Hỏi về một bài"
+                title={t("Hỏi về một bài")}
                 compact
                 actions={
                   <>
                     <button class="btn is-primary" onClick={() => openPaper(scope.id, { title: scopePaper?.title })}>
-                      <Icon name="book-open" size={16} /> Mở bài để hỏi
+                      <Icon name="book-open" size={16} /> {t("Mở bài để hỏi")}
                     </button>
                     <button class="btn" onClick={() => setGraphScope(treeScope)}>
-                      <Icon name="messages-square" size={16} /> Hỏi cả “{scopeLabel(treeScope)}”
+                      <Icon name="messages-square" size={16} /> {t("Hỏi cả “{name}”", { name: scopeLabel(treeScope) })}
                     </button>
                   </>
                 }
               >
-                Câu hỏi về riêng một bài nên hỏi trong tab đọc của bài: Claude đọc cả bài và trích dẫn đúng trang.
+                {t("Câu hỏi về riêng một bài nên hỏi trong tab đọc của bài: AI đọc cả bài và trích dẫn đúng trang.")}
               </EmptyState>
             </div>
           ) : (

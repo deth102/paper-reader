@@ -5,7 +5,9 @@
  *  3. Chọn tối đa vài bài điểm cao nhất, ghép các đoạn ghi chú liên quan nhất trong một ngân sách ký tự.
  * Ghi chú được chia thành từng đoạn nhỏ; đoạn đã gửi trong cuộc trò chuyện thì không gửi lại.
  * Hàm thuần (không đọc file) để unit test được.
+ * Mọi chữ trong tệp này là ngữ cảnh gửi cho AI (hoặc từ để tìm kiếm), giữ tiếng Việt.
  */
+// i18n-skip-start
 import { createHash } from "node:crypto";
 import {
   CONCEPT_KIND_LABELS,

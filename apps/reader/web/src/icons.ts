@@ -90,6 +90,14 @@ export const ICONS = {
   "a-arrow-up": [["path", {"d":"m14 11 4-4 4 4"}], ["path", {"d":"M18 16V7"}], ["path", {"d":"m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16"}], ["path", {"d":"M3.304 13h6.392"}]],
   "chevrons-right-left": [["path", {"d":"m20 17-5-5 5-5"}], ["path", {"d":"m4 17 5-5-5-5"}]],
   "chevrons-left-right": [["path", {"d":"m9 7-5 5 5 5"}], ["path", {"d":"m15 7 5 5-5 5"}]],
+  "tablet-smartphone": [["path", {"d":"M5 4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2h-4.4"}], ["path", {"d":"M7 18h.01"}], ["rect", {"x":"3","y":"8","width":"8","height":"14","rx":"2"}]],
+  "tablet": [["rect", {"width":"16","height":"20","x":"4","y":"2","rx":"2","ry":"2"}], ["line", {"x1":"12","x2":"12.01","y1":"18","y2":"18"}]],
+  "smartphone": [["rect", {"x":"6","y":"2","width":"12","height":"20","rx":"2","ry":"2"}], ["path", {"d":"M12 18h.01"}]],
+  "wifi-off": [["path", {"d":"M12 20h.01"}], ["path", {"d":"M8.5 16.429a5 5 0 0 1 7 0"}], ["path", {"d":"M5 12.859a10 10 0 0 1 5.17-2.69"}], ["path", {"d":"M19 12.859a10 10 0 0 0-2.007-1.523"}], ["path", {"d":"M2 8.82a15 15 0 0 1 4.177-2.643"}], ["path", {"d":"M22 8.82a15 15 0 0 0-11.288-3.764"}], ["path", {"d":"m2 2 20 20"}]],
+  "hand": [["path", {"d":"M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"}], ["path", {"d":"M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"}], ["path", {"d":"M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"}], ["path", {"d":"M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"}]],
+  "panel-left-open": [["rect", {"width":"18","height":"18","x":"3","y":"3","rx":"2"}], ["path", {"d":"M9 3v18"}], ["path", {"d":"m14 9 3 3-3 3"}]],
+  "panel-left-close": [["rect", {"width":"18","height":"18","x":"3","y":"3","rx":"2"}], ["path", {"d":"M9 3v18"}], ["path", {"d":"m16 15-3-3 3-3"}]],
+  "palette": [["path", {"d":"M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"}], ["circle", {"cx":"13.5","cy":"6.5","r":".5","fill":"currentColor"}], ["circle", {"cx":"17.5","cy":"10.5","r":".5","fill":"currentColor"}], ["circle", {"cx":"6.5","cy":"12.5","r":".5","fill":"currentColor"}], ["circle", {"cx":"8.5","cy":"7.5","r":".5","fill":"currentColor"}]],
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

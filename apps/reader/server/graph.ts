@@ -1,15 +1,15 @@
 /*
- * Dựng đồ thị kiến thức cho từng bài (kiểu Graphify) bằng Claude Code, chạy lần lượt trong một hàng đợi.
+ * Dựng đồ thị kiến thức cho từng bài (kiểu Graphify) bằng Claude Code hoặc Codex, chạy lần lượt trong một hàng đợi.
  * Hai nguồn:
  *  - "notes": từ bản tóm tắt, hỏi đáp và đoạn đánh dấu đã lưu (không gửi PDF, tốn rất ít);
- *  - "pdf": Claude đọc cả bài. Nếu phiên hỏi đáp của bài dùng cùng model và đang rảnh thì rẽ nhánh phiên đó
- *    (--fork-session): dùng lại bài Claude đã đọc (có cache) và không chen vào lịch sử chat. Khác model thì
- *    mở phiên mới gửi kèm PDF (với Haiku đây là cách rẻ nhất).
+ *  - "pdf": AI đọc cả bài. Nếu phiên hỏi đáp của bài cùng bên, cùng model và đang rảnh thì rẽ nhánh phiên đó
+ *    (Claude: --fork-session, Codex: fork --ephemeral): dùng lại bài đã đọc (có cache) và không chen vào lịch
+ *    sử chat. Khác model thì mở phiên tạm gửi kèm bài (Claude: file PDF; Codex: chữ + ảnh các trang đã lưu).
+ * Máy không có chương trình của model dựng đồ thị (ví dụ chỉ có Codex) thì dùng bên còn lại.
  * Tự dựng: sau câu trả lời đầu tiên của bài, nếu bài chưa có đồ thị (Cài đặt: autoGraph, graphModel).
  * Đồ thị của thư mục gộp từ đồ thị các bài trong thư mục (gồm thư mục con).
  */
-import { randomUUID } from "node:crypto";
-import { access, mkdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { buildGraphPrompt, buildPaperNotesContext, GRAPH_SYSTEM_PROMPT } from "@paper-reader/core/prompts";
 import {
@@ -28,22 +28,26 @@ import {
   uniqueLabels,
 } from "../shared/graph.ts";
 import { buildGraphView, type GraphView } from "../shared/graphView.ts";
-import { annotationsToMarkdown, answerToMarkdown, latestSummary, turnTitle } from "../shared/notes.ts";
+import { t, withLanguage } from "../shared/i18n.ts";
+import { annotationsToMarkdown, answerToMarkdown, latestSummary, turnRequestText } from "../shared/notes.ts";
 import {
   type Annotation,
   type AnnotationsFile,
   type ChatState,
+  CODEX_PREFIX,
+  DEFAULT_GRAPH_MODEL,
   type DocMode,
   inScope,
+  isValidModel,
   type LibraryScope,
   MAX_PDF_BYTES,
-  MODEL_RE,
   type PaperRecord,
+  type Provider,
   sameModel,
 } from "../shared/types.ts";
-import type { ChatService } from "./chat.ts";
-import { classifyError, isMissingSession } from "./chat.ts";
-import { type ClaudeCommand, deleteClaudeSession, runClaudeTurn, type RunTurnResult } from "./claudeCli.ts";
+import { type AiTarget, classifyAiError, isMissingAiSession, missingProgramError, type PaperDocument } from "./ai.ts";
+import { type ChatService, sessionProviderOf } from "./chat.ts";
+import type { RunTurnResult } from "./claudeCli.ts";
 import { detectCommunities } from "./communities.ts";
 import { RequestError } from "./errors.ts";
 import type { Library, StoredPaper } from "./library.ts";
@@ -58,8 +62,8 @@ const VOCAB_CONCEPTS = 300;
 export interface GraphServiceDeps {
   library: Library;
   settings: SettingsStore;
+  /** Dùng chung lớp gọi AI (chat.ai), cách đưa bài báo và thông tin hạn mức với trợ lý từng bài. */
   chat: ChatService;
-  locateClaude: () => Promise<ClaudeCommand | null>;
 }
 
 interface Job {
@@ -77,7 +81,7 @@ export interface PaperNotes {
 }
 
 function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}\n…(đã rút gọn)` : text;
+  return text.length > max ? `${text.slice(0, max)}\n…(đã rút gọn)` : text; // i18n-skip: gửi cho AI
 }
 
 /** Ghi chú đã lưu của một bài: bản tóm tắt mới nhất, các lượt hỏi đáp khác, đoạn đánh dấu. */
@@ -87,14 +91,14 @@ export function collectNotes(state: ChatState, annotations: readonly Annotation[
   const qa: PaperNotes["qa"] = [];
   for (const turn of done) {
     if (turn === summaryTurn) continue;
-    const question = [turnTitle(turn), turn.selection ? `«${turn.selection.text.replace(/\s+/g, " ").slice(0, 400)}»` : ""].filter(Boolean).join(" ");
-    qa.push({ question, answer: answerToMarkdown(turn.answer, turn.docMode) });
+    qa.push({ question: turnRequestText(turn), answer: answerToMarkdown(turn.answer, turn.docMode) });
   }
   const marked = annotations.filter((a) => a.type !== "ink" || a.note.trim());
   return {
     summary: summaryTurn ? answerToMarkdown(summaryTurn.answer, summaryTurn.docMode) : undefined,
     qa,
-    highlights: marked.length ? annotationsToMarkdown(marked, 4) : "",
+    // Gửi cho AI: giữ tiếng Việt dù giao diện là tiếng Anh.
+    highlights: marked.length ? withLanguage("vi", () => annotationsToMarkdown(marked, 4)) : "",
   };
 }
 
@@ -168,6 +172,8 @@ export class GraphService {
       job: this.job(paperId),
       hasNotes: hasNotes(notes),
       hasSession: Boolean(state.sessionId),
+      sessionProvider: sessionProviderOf(state),
+      sessionModel: [...state.turns].reverse().find((t) => t.status === "done" && t.model)?.model,
       knownTopics: all.topics.map((t) => t.label),
     };
   }
@@ -190,7 +196,7 @@ export class GraphService {
     let lib: LibraryGraph;
     if ("paperId" in target) {
       const paper = await this.#deps.library.get(target.paperId);
-      if (!paper) throw new RequestError("Không tìm thấy bài báo.", 404);
+      if (!paper) throw new RequestError(t("Không tìm thấy bài báo."), 404);
       lib = buildLibraryGraph([{ id: paper.id, title: paper.title, authors: paper.authors, year: paper.year, folder: paper.folder, graph: await this.get(paper.id) }]);
       sharedOnly = false;
     } else {
@@ -234,11 +240,11 @@ export class GraphService {
   /** Đưa một bài vào hàng đợi dựng đồ thị. */
   async enqueue(paperId: string, source: GraphSource, model?: string, auto = false): Promise<GraphJobStatus> {
     const paper = await this.#deps.library.get(paperId);
-    if (!paper || paper.missing) throw new RequestError("Không tìm thấy bài báo.", 404);
+    if (!paper || paper.missing) throw new RequestError(t("Không tìm thấy bài báo."), 404);
     if (source === "notes" && !hasNotes(await this.notes(paperId))) {
-      throw new RequestError("Bài này chưa có tóm tắt, hỏi đáp hay đoạn đánh dấu nào. Hãy chọn \"Đọc cả bài\".");
+      throw new RequestError(t("Bài này chưa có tóm tắt, hỏi đáp hay đoạn đánh dấu nào. Hãy chọn \"Đọc cả bài\"."));
     }
-    const cleanModel = typeof model === "string" && (model === "" || MODEL_RE.test(model)) ? model : undefined;
+    const cleanModel = isValidModel(model) ? model : undefined;
     this.#errors.delete(paperId);
     const existing = this.#queue.find((j) => j.paperId === paperId);
     if (existing) Object.assign(existing, { source, model: cleanModel, auto });
@@ -324,21 +330,36 @@ export class GraphService {
     };
   }
 
+  /**
+   * Chương trình và model dựng đồ thị: theo model đã chọn; máy không có chương trình đó thì dùng bên còn lại
+   * (ưu tiên model của phiên hỏi đáp ở bên đó, để rẽ nhánh phiên thay vì đọc lại bài).
+   */
+  async #target(model: string, sessionProvider: Provider | undefined, lastModel: string | undefined): Promise<AiTarget> {
+    const { ai } = this.#deps.chat;
+    const target = await ai.resolve(model);
+    if (target.program) return target;
+    const other: Provider = target.provider === "codex" ? "claude" : "codex";
+    const fallback = sessionProvider === other && lastModel ? lastModel : other === "claude" ? DEFAULT_GRAPH_MODEL : CODEX_PREFIX;
+    const alternative = await ai.resolve(fallback);
+    if (alternative.program) return alternative;
+    throw new Error(missingProgramError(target.provider).message);
+  }
+
   async #build(job: Job, signal: AbortSignal): Promise<void> {
     const { library, settings, chat } = this.#deps;
     const paper = await library.get(job.paperId);
-    if (!paper || paper.missing) throw new Error("Bài báo không còn trong thư viện.");
-    const claude = await this.#deps.locateClaude();
-    if (!claude) throw new Error("Không tìm thấy Claude Code trên máy.");
+    if (!paper || paper.missing) throw new Error(t("Bài báo không còn trong thư viện."));
     const config = await settings.get();
-    const model = (job.model ?? config.model) || undefined;
-    const vocab = await this.#vocabulary(job.paperId);
     const state = await readJson<ChatState>(library.chatPath(job.paperId), { version: 1, turns: [] });
+    const sessionProvider = sessionProviderOf(state);
+    const lastModel = [...state.turns].reverse().find((t) => t.status === "done" && t.model)?.model;
+    const target = await this.#target(job.model ?? config.model, sessionProvider, lastModel);
+    const vocab = await this.#vocabulary(job.paperId);
 
     let run: RunTurnResult;
     if (job.source === "notes") {
       const notes = await this.notes(job.paperId);
-      if (!hasNotes(notes)) throw new Error("Bài này chưa có tóm tắt, hỏi đáp hay đoạn đánh dấu nào.");
+      if (!hasNotes(notes)) throw new Error(t("Bài này chưa có tóm tắt, hỏi đáp hay đoạn đánh dấu nào."));
       let qaBudget = NOTES_LIMIT.qaTotal;
       const qa = notes.qa
         .map((t) => ({ question: t.question, answer: clip(t.answer, NOTES_LIMIT.answer) }))
@@ -351,42 +372,35 @@ export class GraphService {
         qa,
         highlights: clip(notes.highlights, NOTES_LIMIT.highlights),
       });
-      run = await this.#run(claude, {
-        sessionId: randomUUID(),
-        resume: false,
-        systemPromptFile: await chat.promptFile("graph", GRAPH_SYSTEM_PROMPT),
-        content: [
-          { type: "text", text: context },
-          { type: "text", text: buildGraphPrompt(vocab, "notes") },
-        ],
-        model,
+      run = await this.#run(target, {
+        system: { name: "graph", text: GRAPH_SYSTEM_PROMPT },
+        parts: [context, buildGraphPrompt(vocab, "notes")],
         signal,
       });
     } else {
-      const systemPromptFile = await chat.systemPromptFile(config.language);
-      const prompt = { type: "text", text: buildGraphPrompt(vocab, "pdf") };
+      const system = chat.systemPrompt(config.language, target.provider);
+      const prompt = buildGraphPrompt(vocab, "pdf");
       // Phiên PDF của bài quá lớn không thật sự chứa bài (Claude Code đã bỏ file): không rẽ nhánh phiên đó.
-      // Chỉ rẽ nhánh khi phiên hỏi đáp đang rảnh và dùng cùng model (khác model thì không dùng được cache,
-      // gửi lại cả cuộc trò chuyện còn tốn hơn mở phiên mới chỉ với PDF).
-      const lastModel = [...state.turns].reverse().find((t) => t.status === "done" && t.model)?.model;
-      const sameAsChat = !model || sameModel(lastModel, model);
+      // Chỉ rẽ nhánh khi phiên hỏi đáp đang rảnh, cùng bên và cùng model (khác model thì không dùng được cache,
+      // gửi lại cả cuộc trò chuyện còn tốn hơn mở phiên mới chỉ với bài báo).
+      const sameAsChat = sessionProvider === target.provider && (!target.model || sameModel(lastModel, target.model));
       const usable =
         state.sessionId && sameAsChat && !chat.isBusy(job.paperId) && !((state.docMode ?? "pdf") === "pdf" && paper.size > MAX_PDF_BYTES)
           ? state.sessionId
           : undefined;
       run = usable
-        ? await this.#run(claude, { sessionId: usable, resume: true, fork: true, systemPromptFile, content: [prompt], model, signal })
-        : await this.#freshPdfRun(claude, paper, systemPromptFile, prompt, model, signal);
-      if (usable && !run.cancelled && isMissingSession(run)) {
-        run = await this.#freshPdfRun(claude, paper, systemPromptFile, prompt, model, signal);
+        ? await this.#run(target, { sessionId: usable, fork: true, system, parts: [prompt], signal })
+        : await this.#freshRun(target, paper, system, prompt, signal);
+      if (usable && !run.cancelled && isMissingAiSession(target.provider, run)) {
+        run = await this.#freshRun(target, paper, system, prompt, signal);
       }
     }
 
-    if (run.cancelled) throw new Error("Đã hủy.");
-    if (!run.result || run.result.isError) throw new Error(classifyError(run).message);
+    if (run.cancelled) throw new Error(t("Đã hủy."));
+    if (!run.result || run.result.isError) throw new Error(classifyAiError(target.provider, run).message);
     const text = run.blocks.map((b) => b.text).join("\n");
     const raw = run.result.structuredOutput ?? extractJsonObject(text);
-    const graph = sanitizePaperGraph(raw, { paperId: job.paperId, source: job.source, model: run.model ?? model });
+    const graph = sanitizePaperGraph(raw, { paperId: job.paperId, source: job.source, model: run.model ?? (target.model || undefined) });
     const previous = await this.get(job.paperId);
     if (previous?.userTopics) graph.userTopics = previous.userTopics;
     await writeJson(this.#graphPath(job.paperId), graph);
@@ -396,58 +410,53 @@ export class GraphService {
     await library.updateStats(job.paperId, { concepts: graph.concepts.length, oneLiner: graph.oneLiner });
   }
 
-  /** Mở phiên tạm gửi kèm bài báo (bài chưa có phiên hỏi đáp). */
-  async #freshPdfRun(
-    claude: ClaudeCommand,
+  /** Mở phiên tạm gửi kèm bài báo (bài chưa có phiên hỏi đáp dùng được). */
+  async #freshRun(
+    target: AiTarget,
     paper: StoredPaper,
-    systemPromptFile: string,
-    prompt: { type: string; text: string },
-    model: string | undefined,
+    system: { name: string; text: string },
+    prompt: string,
     signal: AbortSignal,
   ): Promise<RunTurnResult> {
-    const { chat, library } = this.#deps;
+    const { chat } = this.#deps;
     let docMode: DocMode = "pdf";
-    if (paper.size > MAX_PDF_BYTES) {
-      const dir = library.paperDir(paper.id);
-      const hasText = await access(join(dir, "text-pages.json")).then(() => true, () => false);
-      if (!hasText) {
-        throw new Error("Bài quá lớn để gửi nguyên file. Hãy hỏi Claude một câu về bài này trước (để phần mềm trích chữ và chụp ảnh các trang), hoặc dựng từ ghi chú.");
+    // Codex không nhận file PDF; với Claude, file quá lớn cũng không gửi được: dùng chữ (và ảnh trang) đã lưu.
+    if (target.provider === "codex" || paper.size > MAX_PDF_BYTES) {
+      const stored = await chat.storedDocMode(paper.id);
+      if (!stored) {
+        throw new Error(
+          target.provider === "codex"
+            ? t("Codex cần phần chữ của bài. Hãy hỏi Codex một câu về bài này trước (để phần mềm trích chữ và chụp ảnh các trang), hoặc dựng từ ghi chú.")
+            : t("Bài quá lớn để gửi nguyên file. Hãy hỏi Claude một câu về bài này trước (để phần mềm trích chữ và chụp ảnh các trang), hoặc dựng từ ghi chú."),
+        );
       }
-      docMode = (await chat.pageImages.list(paper.id)).pages.length ? "pages" : "text";
+      docMode = stored;
     }
-    const content = [...(await chat.documentContent(paper, docMode)), prompt];
-    return this.#run(claude, { sessionId: randomUUID(), resume: false, systemPromptFile, content, model, signal });
+    const document = await chat.paperDocument(paper, docMode);
+    return this.#run(target, { system, document, parts: [prompt], signal });
   }
 
   async #run(
-    claude: ClaudeCommand,
-    options: { sessionId: string; resume: boolean; fork?: boolean; systemPromptFile: string; content: unknown[]; model?: string; signal: AbortSignal },
+    target: AiTarget,
+    options: { sessionId?: string; fork?: boolean; system: { name: string; text: string }; document?: PaperDocument; parts: string[]; signal: AbortSignal },
   ): Promise<RunTurnResult> {
     const { chat } = this.#deps;
-    await mkdir(chat.claudeCwd, { recursive: true });
-    const run = await runClaudeTurn({
-      claude,
-      cwd: chat.claudeCwd,
-      sessionId: options.sessionId,
-      resume: options.resume,
-      forkSession: options.fork,
-      noSessionPersistence: true,
+    const run = await chat.ai.run(target, {
+      ...options,
+      // Lượt tạm: không lưu phiên, không chen vào lịch sử hỏi đáp.
+      ephemeral: true,
       jsonSchema: GRAPH_JSON_SCHEMA,
-      systemPromptFile: options.systemPromptFile,
-      model: options.model,
       // Trích khái niệm không cần suy nghĩ sâu: tiết kiệm hạn mức.
       effort: "low",
-      content: options.content,
-      signal: options.signal,
       onEvent: (event) => {
         if (event.type === "rate-limit") chat.lastRateLimit = event.rateLimit;
       },
     });
     // Phòng khi Claude Code vẫn ghi bản ghi phiên tạm: xóa đi. Phiên hỏi đáp gốc (khi rẽ nhánh) không bao giờ bị xóa.
-    const temp = new Set<string>();
-    if (!options.resume) temp.add(options.sessionId);
-    if (run.sessionId && run.sessionId !== options.sessionId) temp.add(run.sessionId);
-    for (const id of temp) await deleteClaudeSession(chat.claudeCwd, id);
+    // Codex chạy --ephemeral nên không ghi phiên nào.
+    if (target.provider === "claude" && run.sessionId && run.sessionId !== options.sessionId) {
+      await chat.ai.deleteSession("claude", run.sessionId);
+    }
     return run;
   }
 
@@ -457,10 +466,10 @@ export class GraphService {
    */
   async setTopics(paperId: string, topics: unknown): Promise<PaperGraph> {
     const graph = await this.get(paperId);
-    if (!graph) throw new RequestError("Bài này chưa có đồ thị.", 404);
+    if (!graph) throw new RequestError(t("Bài này chưa có đồ thị."), 404);
     if (topics === null) delete graph.userTopics;
     else if (Array.isArray(topics)) graph.userTopics = uniqueLabels(topics.filter((t): t is string => typeof t === "string"), 6);
-    else throw new RequestError("Danh sách chủ đề không hợp lệ.");
+    else throw new RequestError(t("Danh sách chủ đề không hợp lệ."));
     await writeJson(this.#graphPath(paperId), graph);
     this.#emit(paperId);
     return graph;

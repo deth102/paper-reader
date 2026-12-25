@@ -2,7 +2,12 @@
  * Lớp chú thích vẽ chồng lên từng trang PDF: vùng bôi màu, nét vẽ tay,
  * ghi chú dán, ô chữ; xử lý kéo thả, vẽ, tạo mới và bấm chọn.
  * Mọi tọa độ được lưu dạng chuẩn hóa (0..1) nên phóng to/thu nhỏ không cần tính lại.
+ *
+ * Cảm ứng (iPad): Apple Pencil vẽ, tẩy và bôi màu (kéo bút qua chữ); ngón tay cuộn trang và chạm,
+ * trừ khi bật "Vẽ bằng ngón tay". Chạm để dán ghi chú hay tạo ô chữ (tạo lúc nhấc tay, để vuốt
+ * cuộn trang không tạo nhầm). Chọn chữ bằng chạm giữ: chờ vùng chọn đứng yên rồi mới báo.
  */
+import { t } from "../../../shared/i18n.ts";
 import type {
   Annotation,
   AnnotationColor,
@@ -22,6 +27,8 @@ export type Tool = "select" | "highlight" | "note" | "textbox" | "ink" | "eraser
 export interface Anchor {
   x: number;
   y: number;
+  /** Không đủ chỗ bên dưới thì đặt khung phía trên điểm này (mặc định: y). */
+  flipY?: number;
 }
 
 export interface OverlayCallbacks {
@@ -29,8 +36,14 @@ export interface OverlayCallbacks {
   getColor(): AnnotationColor;
   /** Độ dày nét vẽ, chuẩn hóa theo bề rộng trang. */
   getInkWidth(): number;
+  /** Cảm ứng: ngón tay cũng vẽ, tẩy, bôi màu (mặc định chỉ Apple Pencil; ngón tay để cuộn trang). */
+  getFingerDraw(): boolean;
   onSelectAnnotation(id: string | null, anchor?: Anchor): void;
-  onTextSelected(selections: PageSelection[], anchor: Anchor): void;
+  /**
+   * `pointer`: chọn bằng chuột, hoặc kéo bút qua chữ khi đang bôi màu (bôi ngay được).
+   * `touch`: chọn bằng chạm giữ trên màn cảm ứng (người dùng có thể còn đang chỉnh hai tay cầm).
+   */
+  onTextSelected(selections: PageSelection[], anchor: Anchor, source: "pointer" | "touch"): void;
   onNoteCreated(note: NoteAnnotation, anchor: Anchor): void;
 }
 
@@ -54,6 +67,61 @@ function distanceToSegment(px: number, py: number, x1: number, y1: number, x2: n
 function pct(v: number): string {
   return `${(v * 100).toFixed(4)}%`;
 }
+
+interface Caret {
+  node: Node;
+  offset: number;
+}
+
+/** Vị trí con trỏ chữ dưới điểm (x, y), chỉ tính chữ nằm trong lớp chữ của PDF.js. */
+function caretAt(x: number, y: number, container: HTMLElement): Caret | null {
+  let node: Node | null = null;
+  let offset = 0;
+  if (typeof document.caretPositionFromPoint === "function") {
+    const position = document.caretPositionFromPoint(x, y);
+    if (position) {
+      node = position.offsetNode;
+      offset = position.offset;
+    }
+  } else if (typeof document.caretRangeFromPoint === "function") {
+    const range = document.caretRangeFromPoint(x, y);
+    if (range) {
+      node = range.startContainer;
+      offset = range.startOffset;
+    }
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE || !container.contains(node)) return null;
+  if (!node.parentElement?.closest(".textLayer")) return null;
+  return { node, offset };
+}
+
+/** Bôi đen chữ từ `a` tới `b` (theo thứ tự trong trang, dù kéo ngược). */
+function selectBetween(a: Caret, b: Caret): void {
+  const forward = a.node === b.node ? a.offset <= b.offset : !!(a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const [start, end] = forward ? [a, b] : [b, a];
+  const range = document.createRange();
+  try {
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+  } catch {
+    return;
+  }
+  const selection = window.getSelection();
+  if (!selection) return;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+/** Khung bao vùng chữ đang chọn (để đặt menu ngay dưới vùng chọn). */
+function selectionBounds(): DOMRect | null {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  return rect.width || rect.height ? rect : null;
+}
+
+/** Chờ vùng chọn (chạm giữ, kéo tay cầm) đứng yên chừng này mới hiện menu. */
+const TOUCH_SELECTION_DELAY = 450;
 
 function pathData(points: number[], height: number): string {
   if (points.length < 2) return "";
@@ -100,6 +168,13 @@ export class OverlayManager {
   /** Lúc nhấn chuột: vị trí và công cụ đang dùng (công cụ có thể đổi ngay sau đó, ví dụ sau khi dán ghi chú). */
   #down: { x: number; y: number; time: number; tool: Tool } | null = null;
   #erasing: number | null = null;
+  /** Bôi màu bằng bút (hay ngón tay khi bật "Vẽ bằng ngón tay"): kéo qua chữ là chọn chữ. */
+  #textDrag: { pointerId: number; start: Caret | null } | null = null;
+  /** Loại con trỏ của thao tác đang làm dở (vẽ, tẩy, kéo, bôi chữ); null nếu không có. */
+  #gesturePointer: string | null = null;
+  /** Loại con trỏ của lần chạm/bấm gần nhất: chuột thì vùng chọn được đọc lúc nhả chuột. */
+  #lastPointerType = "mouse";
+  #selectionTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #abort = new AbortController();
 
   constructor(view: PdfView, store: AnnotationStore, callbacks: OverlayCallbacks) {
@@ -113,10 +188,13 @@ export class OverlayManager {
     c.addEventListener("pointerup", (e) => this.#onPointerUp(e), opts);
     c.addEventListener("pointercancel", () => this.#cancelGestures(), opts);
     c.addEventListener("dblclick", (e) => this.#onDoubleClick(e), opts);
+    c.addEventListener("touchstart", (e) => this.#onTouchStart(e), { ...opts, passive: false });
+    document.addEventListener("selectionchange", () => this.#onSelectionChange(), opts);
   }
 
   destroy(): void {
     this.#abort.abort();
+    if (this.#selectionTimer) clearTimeout(this.#selectionTimer);
   }
 
   // ---------- Vẽ ----------
@@ -201,7 +279,7 @@ export class OverlayManager {
         el.dataset.id = a.id;
         el.style.cssText = `left:${pct(a.x)};top:${pct(a.y)};color:${hex}`;
         el.innerHTML = NOTE_ICON;
-        el.title = a.note ? a.note.slice(0, 300) : "Ghi chú";
+        el.title = a.note ? a.note.slice(0, 300) : t("Ghi chú");
         objects.append(el);
       } else if (a.type === "textbox") {
         if (editing && editing.dataset.id === a.id) {
@@ -233,7 +311,7 @@ export class OverlayManager {
     const handle = document.createElement("div");
     handle.className = "pr-tb-handle";
     handle.dataset.id = a.id;
-    handle.title = "Kéo để di chuyển";
+    handle.title = t("Kéo để di chuyển");
     const body = document.createElement("div");
     body.className = "pr-tb-text";
     body.textContent = a.text;
@@ -302,17 +380,53 @@ export class OverlayManager {
 
   #cancelGestures(): void {
     if (this.#stroke) this.#stroke.path.remove();
+    // Ghi chú đang kéo dở: trả về chỗ cũ (vị trí mới chỉ được lưu khi nhấc tay).
+    const drag = this.#drag;
+    if (drag?.moved) {
+      drag.element.style.left = pct(drag.origX);
+      drag.element.style.top = pct(drag.origY);
+    }
+    if (this.#textDrag) window.getSelection()?.removeAllRanges();
     this.#stroke = null;
     this.#drag = null;
     this.#erasing = null;
+    this.#textDrag = null;
+    this.#gesturePointer = null;
+  }
+
+  /** Ngón tay (khi chưa bật "Vẽ bằng ngón tay") để cuộn trang và chạm: không vẽ, không vuốt để tẩy hay bôi màu. */
+  #fingerScrolls(e: PointerEvent): boolean {
+    return e.pointerType === "touch" && !this.#cb.getFingerDraw();
+  }
+
+  /**
+   * Apple Pencil đang vẽ, tẩy hay bôi màu: chặn trình duyệt cuộn trang theo bút (ngón tay vẫn cuộn).
+   * Safari cho biết chạm nào là bút qua `touchType`. Bật "Vẽ bằng ngón tay" thì ngón tay đang vẽ
+   * cũng được chặn, để iOS khỏi tự chọn chữ hay hiện kính lúp khi giữ ngón lâu.
+   * (pointerdown đến trước touchstart, nên #gesturePointer đã có giá trị.)
+   */
+  #onTouchStart(e: TouchEvent): void {
+    const tool = this.#cb.getTool();
+    if (tool !== "ink" && tool !== "eraser" && tool !== "highlight") return;
+    const stylus = Array.from(e.changedTouches).some((t) => (t as Touch & { touchType?: string }).touchType === "stylus");
+    const drawingFinger = this.#gesturePointer === "touch" && e.touches.length === 1 && this.#cb.getFingerDraw();
+    if (stylus || this.#gesturePointer === "pen" || drawingFinger) e.preventDefault();
   }
 
   #onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
+    this.#lastPointerType = e.pointerType;
     const target = e.target as Element;
     const tool = this.#cb.getTool();
     this.#down = { x: e.clientX, y: e.clientY, time: Date.now(), tool };
     if (target.closest(".pr-textbox.is-editing .pr-tb-text")) return;
+    // Ngón thứ hai chạm xuống khi một ngón đang vẽ, tẩy hay kéo: đó là chụm để phóng to (Reader.tsx),
+    // bỏ thao tác đang dở. Bàn tay chạm lúc đang vẽ bằng Apple Pencil thì không tính.
+    if (e.pointerType === "touch" && this.#gesturePointer === "touch") {
+      this.#cancelGestures();
+      return;
+    }
+    const finger = this.#fingerScrolls(e);
 
     // Kéo ghi chú dán hoặc ô chữ.
     const draggable = target.closest<HTMLElement>(".pr-note, .pr-hl-mark, .pr-tb-handle, .pr-textbox");
@@ -320,6 +434,8 @@ export class OverlayManager {
       const id = draggable.dataset.id!;
       const a = this.#store.get(id);
       if (tool === "eraser") {
+        // Ngón tay: xóa khi nhấc tay mà không vuốt (xem #onPointerUp).
+        if (finger) return;
         e.preventDefault();
         this.#store.remove(id);
         return;
@@ -339,6 +455,7 @@ export class OverlayManager {
           pageRect,
           moved: false,
         };
+        this.#gesturePointer = e.pointerType;
         element.setPointerCapture(e.pointerId);
         return;
       }
@@ -351,6 +468,7 @@ export class OverlayManager {
 
     const inkPath = target.closest<SVGPathElement>(".pr-ink-path");
     if (inkPath && tool !== "ink") {
+      if (tool === "eraser" && finger) return;
       e.preventDefault();
       const id = inkPath.dataset.id!;
       if (tool === "eraser") this.#store.remove(id);
@@ -359,15 +477,28 @@ export class OverlayManager {
     }
 
     if (tool === "eraser") {
+      if (finger) return;
       e.preventDefault();
       this.#erasing = e.pointerId;
+      this.#gesturePointer = e.pointerType;
       this.#eraseAt(target, e.clientX, e.clientY, true);
+      return;
+    }
+
+    // Bôi màu bằng Apple Pencil (hay ngón tay khi bật "Vẽ bằng ngón tay"): kéo bút qua chữ là bôi.
+    if (tool === "highlight" && (e.pointerType === "pen" || (e.pointerType === "touch" && !finger))) {
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      this.#textDrag = { pointerId: e.pointerId, start: caretAt(e.clientX, e.clientY, this.#view.container) };
+      this.#gesturePointer = e.pointerType;
       return;
     }
 
     const point = pointOnPage(target, e.clientX, e.clientY);
     if (!point) return;
     if (tool === "ink") {
+      // Ngón tay cuộn trang; vẽ bằng Apple Pencil hay chuột.
+      if (finger) return;
       e.preventDefault();
       const layer = this.ensureLayer(point.page, point.div);
       const svg = layer.querySelector<SVGSVGElement>(".pr-ink-layer")!;
@@ -386,49 +517,60 @@ export class OverlayManager {
         path,
         height,
       };
+      this.#gesturePointer = e.pointerType;
       path.setAttribute("d", pathData(this.#stroke.points, height));
       layer.setPointerCapture(e.pointerId);
       return;
     }
+    // Cảm ứng: dán ghi chú hay tạo ô chữ lúc nhấc tay (vuốt để cuộn trang thì không tạo).
+    if ((tool === "note" || tool === "textbox") && e.pointerType !== "mouse") return;
     if (tool === "note") {
       e.preventDefault();
-      const now = new Date().toISOString();
-      const note: NoteAnnotation = {
-        id: uid("n"),
-        type: "note",
-        page: point.page,
-        x: clamp(point.x - 0.012, 0, 0.98),
-        y: clamp(point.y - 0.01, 0, 0.98),
-        color: this.#cb.getColor(),
-        note: "",
-        createdAt: now,
-        updatedAt: now,
-      };
-      this.#store.add(note);
-      this.#cb.onNoteCreated(note, { x: e.clientX, y: e.clientY });
+      this.#createNote(point, e.clientX, e.clientY);
       return;
     }
     if (tool === "textbox") {
       e.preventDefault();
-      const now = new Date().toISOString();
-      const box: TextBoxAnnotation = {
-        id: uid("t"),
-        type: "textbox",
-        page: point.page,
-        x: clamp(point.x, 0, 0.9),
-        y: clamp(point.y - 0.008, 0, 0.97),
-        w: Math.min(0.32, 1 - clamp(point.x, 0, 0.9)),
-        text: "",
-        fontSize: 10,
-        color: this.#cb.getColor(),
-        note: "",
-        createdAt: now,
-        updatedAt: now,
-      };
-      this.#store.add(box);
-      this.renderAll();
-      requestAnimationFrame(() => this.startEditing(box.id));
+      this.#createTextBox(point);
     }
+  }
+
+  #createNote(point: { page: number; x: number; y: number }, clientX: number, clientY: number): void {
+    const now = new Date().toISOString();
+    const note: NoteAnnotation = {
+      id: uid("n"),
+      type: "note",
+      page: point.page,
+      x: clamp(point.x - 0.012, 0, 0.98),
+      y: clamp(point.y - 0.01, 0, 0.98),
+      color: this.#cb.getColor(),
+      note: "",
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.#store.add(note);
+    this.#cb.onNoteCreated(note, { x: clientX, y: clientY });
+  }
+
+  #createTextBox(point: { page: number; x: number; y: number }): void {
+    const now = new Date().toISOString();
+    const box: TextBoxAnnotation = {
+      id: uid("t"),
+      type: "textbox",
+      page: point.page,
+      x: clamp(point.x, 0, 0.9),
+      y: clamp(point.y - 0.008, 0, 0.97),
+      w: Math.min(0.32, 1 - clamp(point.x, 0, 0.9)),
+      text: "",
+      fontSize: 10,
+      color: this.#cb.getColor(),
+      note: "",
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.#store.add(box);
+    this.renderAll();
+    requestAnimationFrame(() => this.startEditing(box.id));
   }
 
   /** Tẩy: xóa nét vẽ (hoặc, khi bấm, cả vùng bôi màu) dưới con trỏ. */
@@ -453,6 +595,14 @@ export class OverlayManager {
       drag.element.style.top = pct(clamp(drag.origY + dy, 0, 0.98));
       return;
     }
+    const textDrag = this.#textDrag;
+    if (textDrag && e.pointerId === textDrag.pointerId) {
+      const caret = caretAt(e.clientX, e.clientY, this.#view.container);
+      if (!caret) return;
+      if (!textDrag.start) textDrag.start = caret;
+      else selectBetween(textDrag.start, caret);
+      return;
+    }
     const stroke = this.#stroke;
     if (stroke && e.pointerId === stroke.pointerId) {
       const events = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [e];
@@ -470,11 +620,13 @@ export class OverlayManager {
   #onPointerUp(e: PointerEvent): void {
     if (this.#erasing === e.pointerId) {
       this.#erasing = null;
+      this.#gesturePointer = null;
       return;
     }
     const drag = this.#drag;
     if (drag && e.pointerId === drag.pointerId) {
       this.#drag = null;
+      this.#gesturePointer = null;
       if (drag.moved) {
         const dx = (e.clientX - drag.startX) / drag.pageRect.width;
         const dy = (e.clientY - drag.startY) / drag.pageRect.height;
@@ -487,28 +639,84 @@ export class OverlayManager {
     const stroke = this.#stroke;
     if (stroke && e.pointerId === stroke.pointerId) {
       this.#stroke = null;
+      this.#gesturePointer = null;
       this.#finishStroke(stroke);
       return;
     }
     const down = this.#down;
     // Dùng công cụ của lúc nhấn chuột: cú bấm dán ghi chú không được hiểu là "bấm ra ngoài để bỏ chọn".
     const tool = down?.tool ?? this.#cb.getTool();
-    if (tool !== "select" && tool !== "highlight") return;
     const target = e.target;
     const clientX = e.clientX;
     const clientY = e.clientY;
-    // Đợi trình duyệt cập nhật vùng chọn rồi mới đọc.
+    const mouse = e.pointerType === "mouse";
+    // Ngón tay rung nhẹ khi chạm: cho lệch nhiều hơn chuột.
+    const isClick = !!down && Math.hypot(clientX - down.x, clientY - down.y) < (mouse ? 5 : 10);
+
+    const textDrag = this.#textDrag;
+    if (textDrag && e.pointerId === textDrag.pointerId) {
+      this.#textDrag = null;
+      this.#gesturePointer = null;
+      const selections = readSelection(this.#view.container);
+      if (selections) {
+        this.#cb.onTextSelected(selections, { x: clientX, y: clientY }, "pointer");
+        return;
+      }
+      if (!isClick) return;
+      const hit = this.#hitHighlight(target, clientX, clientY) ?? this.#hitInk(target, clientX, clientY);
+      this.#cb.onSelectAnnotation(hit, hit ? { x: clientX, y: clientY } : undefined);
+      return;
+    }
+
+    // Cảm ứng, chạm mà không vuốt: tẩy chú thích dưới ngón tay, dán ghi chú, tạo ô chữ.
+    if (!mouse && isClick) {
+      if (tool === "eraser" && this.#fingerScrolls(e)) {
+        const el = target instanceof Element ? target.closest<HTMLElement>(".pr-note, .pr-hl-mark, .pr-tb-handle, .pr-textbox") : null;
+        if (el?.dataset.id) this.#store.remove(el.dataset.id);
+        else this.#eraseAt(target, clientX, clientY, true);
+        return;
+      }
+      if (tool === "note" || tool === "textbox") {
+        const point = pointOnPage(target, clientX, clientY);
+        if (!point) return;
+        if (tool === "note") this.#createNote(point, clientX, clientY);
+        else this.#createTextBox(point);
+        return;
+      }
+    }
+
+    if (tool !== "select" && tool !== "highlight") return;
+    // Đợi trình duyệt cập nhật vùng chọn rồi mới đọc. Cảm ứng: vùng chọn (chạm giữ) được đọc
+    // khi đã đứng yên, ở #onSelectionChange; ở đây chỉ xử lý cú chạm vào chú thích.
     setTimeout(() => {
       const selections = readSelection(this.#view.container);
       if (selections) {
-        this.#cb.onTextSelected(selections, { x: clientX, y: clientY });
+        if (mouse) this.#cb.onTextSelected(selections, { x: clientX, y: clientY }, "pointer");
         return;
       }
-      const isClick = down && Math.hypot(clientX - down.x, clientY - down.y) < 5;
       if (!isClick) return;
       const hit = this.#hitHighlight(target, clientX, clientY) ?? this.#hitInk(target, clientX, clientY);
       this.#cb.onSelectAnnotation(hit, hit ? { x: clientX, y: clientY } : undefined);
     }, 0);
+  }
+
+  /**
+   * Cảm ứng: chạm giữ để chọn chữ rồi kéo hai tay cầm để chỉnh. Chờ vùng chọn đứng yên mới báo,
+   * kèm vị trí ngay dưới vùng chọn (menu Sao chép của iPad nằm phía trên vùng chọn).
+   */
+  #onSelectionChange(): void {
+    if (this.#lastPointerType === "mouse" || this.#textDrag) return;
+    if (this.#selectionTimer) clearTimeout(this.#selectionTimer);
+    this.#selectionTimer = setTimeout(() => {
+      this.#selectionTimer = null;
+      if (this.#lastPointerType === "mouse" || this.#textDrag) return;
+      const tool = this.#cb.getTool();
+      if (tool !== "select" && tool !== "highlight") return;
+      const selections = readSelection(this.#view.container);
+      const rect = selections ? selectionBounds() : null;
+      if (!selections || !rect) return;
+      this.#cb.onTextSelected(selections, { x: rect.left + rect.width / 2, y: rect.bottom + 24, flipY: rect.top - 56 }, "touch");
+    }, TOUCH_SELECTION_DELAY);
   }
 
   #onDoubleClick(e: MouseEvent): void {

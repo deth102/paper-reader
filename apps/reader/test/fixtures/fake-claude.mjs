@@ -56,6 +56,8 @@ process.stdin.on("end", async () => {
   if (doc) {
     session.docType = doc.source.type;
     session.images = images;
+    // Phiên mới mở lại (đổi model, đổi giữa Claude và Codex) có gửi kèm lịch sử hỏi đáp không.
+    session.history = content.some((b) => b.type === "text" && b.text.includes("Lịch sử hỏi đáp trước đó"));
   }
   session.turns += 1;
   session.lastPrompt = prompt;

@@ -11,7 +11,7 @@
  * PAPER_READER_NO_EXTERNAL=1 (không mở ứng dụng ngoài, chỉ ghi lại), PAPER_READER_SAVE_DIR (lưu file tải xuống
  * vào đây, không hỏi), PAPER_READER_PICK_FILE, PAPER_READER_PICK_FOLDER (thay hộp thoại chọn file, thư mục).
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { type FSWatcher, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, join } from "node:path";
@@ -23,6 +23,7 @@ import {
   dialog,
   Menu,
   type MenuItemConstructorOptions,
+  nativeTheme,
   type OpenDialogOptions,
   screen,
   session,
@@ -30,7 +31,10 @@ import {
 } from "electron";
 import { createApp } from "../../reader/server/app.ts";
 import { LIBRARY_FOLDER_NAME } from "../../reader/server/paths.ts";
+import { sanitizeSettings } from "../../reader/server/settings.ts";
 import { defaultDataDir } from "../../reader/server/storage.ts";
+import { setUiLanguage, t, type UiLanguage } from "../../reader/shared/i18n.ts";
+import type { Settings, Theme } from "../../reader/shared/types.ts";
 import { externalTarget, routeFromArgv, sameOrigin, sanitizeWindowState, type WindowState } from "./helpers.ts";
 
 const APP_ID = "com.paperreader.desktop";
@@ -55,13 +59,54 @@ if (noExternal) (globalThis as Record<string, unknown>).__paperReaderTest = test
 
 function logExternal(kind: string, target: string): void {
   testHooks.externalLog.push({ kind, target });
-  console.log(`[mở ${kind}] ${target}`);
+  console.log(t("[mở {kind}] {target}", { kind, target }));
 }
 
 let mainWindow: BrowserWindow | null = null;
 let backend: Backend | null = null;
 let pendingRoute = routeFromArgv(process.argv);
 let quitting = false;
+
+// ---------- Theme và ngôn ngữ (theo Cài đặt của app) ----------
+
+/** Nền cửa sổ trước khi trang kịp vẽ: màu nền của từng theme (khớp --canvas trong styles.css). */
+const WINDOW_BG: Record<Theme, string> = { light: "#ffffff", dark: "#1b1a18", sepia: "#fbf6ea", contrast: "#ffffff" };
+let currentTheme: Theme = "light";
+let menuLanguage: UiLanguage | null = null;
+
+function readSettingsFile(): Settings {
+  try {
+    return sanitizeSettings(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")));
+  } catch {
+    return sanitizeSettings(undefined);
+  }
+}
+
+/** Theme Tối: thanh tiêu đề, menu, thanh cuộn tối theo. Đổi ngôn ngữ: dựng lại menu. */
+function applySettings(settings: Settings): void {
+  currentTheme = settings.theme;
+  nativeTheme.themeSource = settings.theme === "dark" ? "dark" : "light";
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(WINDOW_BG[settings.theme]);
+  if (settings.uiLanguage !== menuLanguage) {
+    menuLanguage = settings.uiLanguage;
+    setUiLanguage(settings.uiLanguage);
+    Menu.setApplicationMenu(buildMenu());
+  }
+}
+
+/** Dùng chung máy chủ của bản chạy bằng trình duyệt: theo dõi file cài đặt (máy chủ đó ghi khi bạn đổi Cài đặt). */
+function watchSettingsFile(): FSWatcher | null {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return watch(dataDir, (_event, file) => {
+      if (file !== "settings.json") return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => applySettings(readSettingsFile()), 150);
+    });
+  } catch {
+    return null;
+  }
+}
 
 // Dữ liệu riêng của Electron (bộ nhớ đệm, vị trí cửa sổ) để chung chỗ với dữ liệu của Paper Reader.
 app.setPath("userData", join(dataDir, "desktop"));
@@ -105,15 +150,16 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(start)
     .catch((error: unknown) => {
-      dialog.showErrorBox("Paper Reader", `Không khởi động được Paper Reader:\n${error instanceof Error ? error.message : String(error)}`);
+      dialog.showErrorBox("Paper Reader", t("Không khởi động được Paper Reader:\n{message}", { message: error instanceof Error ? error.message : String(error) }));
       app.exit(1);
     });
 }
 
 async function start(): Promise<void> {
-  Menu.setApplicationMenu(buildMenu());
+  applySettings(readSettingsFile());
   setupDownloads();
   backend = await startBackend();
+  if (!backend.own) watchSettingsFile();
   testHooks.backend = { url: backend.url, own: backend.own };
   mainWindow = createWindow(backend.url, pendingRoute);
   pendingRoute = null;
@@ -160,7 +206,7 @@ async function showOpenDialog(options: OpenDialogOptions): Promise<string[]> {
 /** Nút "Thêm PDF": chọn một hay nhiều file (app chép vào thư mục đang chọn, file gốc giữ nguyên). */
 function pickFiles(): Promise<string[]> {
   return showOpenDialog({
-    title: "Paper Reader - Thêm file PDF vào thư viện",
+    title: t("Paper Reader - Thêm file PDF vào thư viện"),
     filters: [{ name: "PDF", extensions: ["pdf"] }],
     properties: ["openFile", "multiSelections"],
   });
@@ -169,7 +215,7 @@ function pickFiles(): Promise<string[]> {
 /** Chọn thư mục thư viện. */
 async function pickFolder(startDir?: string): Promise<string | null> {
   const paths = await showOpenDialog({
-    title: "Paper Reader - Chọn thư mục thư viện",
+    title: t("Paper Reader - Chọn thư mục thư viện"),
     ...(startDir ? { defaultPath: startDir } : {}),
     properties: ["openDirectory", "createDirectory"],
   });
@@ -179,12 +225,12 @@ async function pickFolder(startDir?: string): Promise<string | null> {
 /** Xóa bài: đưa file vào Thùng rác của Windows. */
 async function trashItem(path: string): Promise<void> {
   // Máy chủ chỉ gọi hàm này khi không có PAPER_READER_TRASH_DIR. Khi chạy thử thì không được đụng Thùng rác thật.
-  if (noExternal) throw new Error("Chế độ chạy thử (PAPER_READER_NO_EXTERNAL=1) cần PAPER_READER_TRASH_DIR.");
+  if (noExternal) throw new Error(t("Chế độ chạy thử (PAPER_READER_NO_EXTERNAL=1) cần PAPER_READER_TRASH_DIR."));
   await shell.trashItem(path);
 }
 
 function openFolder(path: string): void {
-  if (noExternal) logExternal("thư mục", path);
+  if (noExternal) logExternal("folder", path);
   else void shell.openPath(path);
 }
 
@@ -220,6 +266,7 @@ async function startBackend(): Promise<Backend> {
     pickFiles,
     pickFolder,
     trashItem,
+    onSettingsChange: applySettings,
   });
   handler = paperApp;
   return {
@@ -282,7 +329,7 @@ function createWindow(baseUrl: string, route: string | null): BrowserWindow {
     minHeight: 560,
     show: false,
     title: "Paper Reader",
-    backgroundColor: "#ffffff",
+    backgroundColor: WINDOW_BG[currentTheme],
     autoHideMenuBar: true,
     // Bản đã cài dùng biểu tượng gắn trong Paper Reader.exe.
     ...(app.isPackaged ? {} : { icon: join(__dirname, "..", "build", "icon.png") }),
@@ -335,7 +382,7 @@ function setupDownloads(): void {
       item.setSavePath(join(saveDir, name));
       return;
     }
-    item.setSaveDialogOptions({ title: "Lưu file", buttonLabel: "Lưu", defaultPath: join(app.getPath("downloads"), name) });
+    item.setSaveDialogOptions({ title: t("Lưu file"), buttonLabel: t("Lưu"), defaultPath: join(app.getPath("downloads"), name) });
   });
 }
 
@@ -344,84 +391,86 @@ function showContextMenu(win: BrowserWindow, params: ContextMenuParams): void {
   const link = params.linkURL ? externalTarget(params.linkURL) : null;
   if (link && !(backend && sameOrigin(link, backend.url))) {
     items.push(
-      { label: "Mở liên kết trong trình duyệt", click: () => openOutside(link) },
-      { label: "Sao chép liên kết", click: () => clipboard.writeText(link) },
+      { label: t("Mở liên kết trong trình duyệt"), click: () => openOutside(link) },
+      { label: t("Sao chép liên kết"), click: () => clipboard.writeText(link) },
     );
   }
   if (params.isEditable) {
     if (items.length) items.push({ type: "separator" });
     const flags = params.editFlags;
     items.push(
-      { role: "undo", label: "Hoàn tác", enabled: flags.canUndo },
-      { role: "redo", label: "Làm lại", enabled: flags.canRedo },
+      { role: "undo", label: t("Hoàn tác"), enabled: flags.canUndo },
+      { role: "redo", label: t("Làm lại"), enabled: flags.canRedo },
       { type: "separator" },
-      { role: "cut", label: "Cắt", enabled: flags.canCut },
-      { role: "copy", label: "Sao chép", enabled: flags.canCopy },
-      { role: "paste", label: "Dán", enabled: flags.canPaste },
+      { role: "cut", label: t("Cắt"), enabled: flags.canCut },
+      { role: "copy", label: t("Sao chép"), enabled: flags.canCopy },
+      { role: "paste", label: t("Dán"), enabled: flags.canPaste },
       { type: "separator" },
-      { role: "selectAll", label: "Chọn tất cả", enabled: flags.canSelectAll },
+      { role: "selectAll", label: t("Chọn tất cả"), enabled: flags.canSelectAll },
     );
   } else if (params.selectionText.trim()) {
     if (items.length) items.push({ type: "separator" });
-    items.push({ role: "copy", label: "Sao chép" });
+    items.push({ role: "copy", label: t("Sao chép") });
   }
   if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
 }
 
 function showAbout(): void {
   const server = backend
-    ? `${backend.url}${backend.own ? "" : " (dùng chung với bản Paper Reader đang chạy bằng trình duyệt)"}`
-    : "chưa chạy";
+    ? backend.own
+      ? backend.url
+      : `${backend.url} ${t("(dùng chung với bản Paper Reader đang chạy bằng trình duyệt)")}`
+    : t("chưa chạy");
   void dialog.showMessageBox({
     type: "info",
-    title: "Giới thiệu Paper Reader",
+    title: t("Giới thiệu Paper Reader"),
     message: `Paper Reader ${app.getVersion()}`,
-    detail: `Trợ lý đọc báo khoa học, AI chạy bằng Claude Code trên máy.\n\nDữ liệu: ${dataDir}\nMáy chủ: ${server}\nElectron ${process.versions.electron}`,
-    buttons: ["Đóng"],
+    detail: t("Trợ lý đọc báo khoa học, AI chạy bằng Claude Code trên máy.\n\nDữ liệu: {dataDir}\nMáy chủ: {server}\nElectron {electron}", { dataDir, server, electron: process.versions.electron }),
+    buttons: [t("Đóng")],
   });
 }
 
 function buildMenu(): Menu {
   const template: MenuItemConstructorOptions[] = [
     {
-      label: "Tệp",
+      label: t("Tệp"),
       submenu: [
-        { label: "Thư viện", accelerator: "Alt+1", click: () => navigate("#/") },
-        { label: "Đồ thị", accelerator: "Alt+2", click: () => navigate("#/graph") },
-        { label: "Hỏi các bài trong thư viện", click: () => navigate("#/ask") },
+        { label: t("Thư viện"), accelerator: "Alt+1", click: () => navigate("#/") },
+        { label: t("Đồ thị"), accelerator: "Alt+2", click: () => navigate("#/graph") },
+        { label: t("Hỏi các bài trong thư viện"), click: () => navigate("#/ask") },
         { type: "separator" },
-        { label: "Cài đặt", accelerator: "CmdOrCtrl+,", click: () => navigate("#/settings") },
-        { label: "Mở thư mục dữ liệu của app", click: () => openFolder(dataDir) },
+        { label: t("Cài đặt"), accelerator: "CmdOrCtrl+,", click: () => navigate("#/settings") },
+        { label: t("Mở thư mục dữ liệu của app"), click: () => openFolder(dataDir) },
         { type: "separator" },
-        { role: "quit", label: "Thoát" },
+        { role: "quit", label: t("Thoát") },
       ],
     },
     {
-      label: "Sửa",
+      label: t("Sửa"),
       submenu: [
-        { role: "undo", label: "Hoàn tác" },
-        { role: "redo", label: "Làm lại" },
+        { role: "undo", label: t("Hoàn tác") },
+        { role: "redo", label: t("Làm lại") },
         { type: "separator" },
-        { role: "cut", label: "Cắt" },
-        { role: "copy", label: "Sao chép" },
-        { role: "paste", label: "Dán" },
-        { role: "selectAll", label: "Chọn tất cả" },
+        { role: "cut", label: t("Cắt") },
+        { role: "copy", label: t("Sao chép") },
+        { role: "paste", label: t("Dán") },
+        { role: "selectAll", label: t("Chọn tất cả") },
       ],
     },
     {
-      label: "Xem",
+      label: t("Xem"),
       submenu: [
-        { role: "reload", label: "Tải lại" },
+        { role: "reload", label: t("Tải lại") },
         { type: "separator" },
-        { role: "resetZoom", label: "Cỡ chữ gốc" },
-        { role: "zoomIn", label: "Phóng to" },
-        { role: "zoomOut", label: "Thu nhỏ" },
+        { role: "resetZoom", label: t("Cỡ chữ gốc") },
+        { role: "zoomIn", label: t("Phóng to") },
+        { role: "zoomOut", label: t("Thu nhỏ") },
         { type: "separator" },
-        { role: "togglefullscreen", label: "Toàn màn hình" },
-        { role: "toggleDevTools", label: "Công cụ cho nhà phát triển" },
+        { role: "togglefullscreen", label: t("Toàn màn hình") },
+        { role: "toggleDevTools", label: t("Công cụ cho nhà phát triển") },
       ],
     },
-    { label: "Trợ giúp", submenu: [{ label: "Giới thiệu Paper Reader", click: showAbout }] },
+    { label: t("Trợ giúp"), submenu: [{ label: t("Giới thiệu Paper Reader"), click: showAbout }] },
   ];
   return Menu.buildFromTemplate(template);
 }

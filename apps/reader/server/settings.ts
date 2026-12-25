@@ -1,5 +1,15 @@
 import { isAbsolute, join } from "node:path";
-import { DEFAULT_GRAPH_MODEL, type Effort, MODEL_RE, type ReplyLanguage, type Settings, type SummaryDetail } from "../shared/types.ts";
+import { UI_LANGUAGES } from "../shared/i18n.ts";
+import {
+  ACCENTS,
+  DEFAULT_GRAPH_MODEL,
+  type Effort,
+  isValidModel,
+  type ReplyLanguage,
+  type Settings,
+  type SummaryDetail,
+  THEMES,
+} from "../shared/types.ts";
 import { readJson, writeJson } from "./storage.ts";
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -7,11 +17,16 @@ export const DEFAULT_SETTINGS: Settings = {
   effort: "",
   language: "vi",
   claudePath: "",
+  codexPath: "",
   summaryDetail: "short",
   embedAnnotations: true,
   libraryDir: "",
   autoGraph: true,
   graphModel: DEFAULT_GRAPH_MODEL,
+  uiLanguage: "vi",
+  theme: "light",
+  accent: "yellow",
+  pdfPageTone: false,
 };
 
 const EFFORTS: readonly Effort[] = ["", "low", "medium", "high", "xhigh", "max"];
@@ -22,14 +37,13 @@ const SUMMARY_DETAILS: readonly SummaryDetail[] = ["short", "detailed"];
 export function sanitizeSettings(input: Partial<Settings> | undefined, base = DEFAULT_SETTINGS): Settings {
   const s = { ...base };
   if (!input) return s;
-  if (typeof input.model === "string" && (input.model === "" || MODEL_RE.test(input.model))) {
-    s.model = input.model;
-  }
+  if (isValidModel(input.model)) s.model = input.model;
   if (typeof input.effort === "string" && EFFORTS.includes(input.effort)) s.effort = input.effort;
   if (typeof input.language === "string" && LANGUAGES.includes(input.language)) {
     s.language = input.language;
   }
   if (typeof input.claudePath === "string") s.claudePath = input.claudePath.trim();
+  if (typeof input.codexPath === "string") s.codexPath = input.codexPath.trim();
   if (typeof input.summaryDetail === "string" && SUMMARY_DETAILS.includes(input.summaryDetail)) {
     s.summaryDetail = input.summaryDetail;
   }
@@ -40,9 +54,11 @@ export function sanitizeSettings(input: Partial<Settings> | undefined, base = DE
     if (dir === "" || isAbsolute(dir)) s.libraryDir = dir;
   }
   if (typeof input.autoGraph === "boolean") s.autoGraph = input.autoGraph;
-  if (typeof input.graphModel === "string" && (input.graphModel === "" || MODEL_RE.test(input.graphModel))) {
-    s.graphModel = input.graphModel;
-  }
+  if (isValidModel(input.graphModel)) s.graphModel = input.graphModel;
+  if (typeof input.uiLanguage === "string" && UI_LANGUAGES.includes(input.uiLanguage)) s.uiLanguage = input.uiLanguage;
+  if (typeof input.theme === "string" && THEMES.includes(input.theme)) s.theme = input.theme;
+  if (typeof input.accent === "string" && ACCENTS.includes(input.accent)) s.accent = input.accent;
+  if (typeof input.pdfPageTone === "boolean") s.pdfPageTone = input.pdfPageTone;
   return s;
 }
 

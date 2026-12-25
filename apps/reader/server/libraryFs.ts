@@ -9,6 +9,7 @@ import { constants } from "node:fs";
 import { copyFile, lstat, mkdir, open, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { FORBIDDEN_CHARS, folderNameProblem, isReservedName, MAX_FOLDER_NAME, normalizeFolderName } from "../shared/folderName.ts";
+import { t } from "../shared/i18n.ts";
 import { RequestError } from "./errors.ts";
 
 export { isReservedName, MAX_FOLDER_NAME };
@@ -68,12 +69,12 @@ export function toRel(root: string, abs: string): string {
 /** Các phần của một đường dẫn tương đối do giao diện gửi lên; ném lỗi nếu không hợp lệ. */
 export function parseRel(raw: unknown): string[] {
   if (raw === undefined || raw === null || raw === "") return [];
-  if (typeof raw !== "string" || raw.length > 2000) throw new RequestError("Đường dẫn thư mục không hợp lệ.");
+  if (typeof raw !== "string" || raw.length > 2000) throw new RequestError(t("Đường dẫn thư mục không hợp lệ."));
   const parts = raw.normalize("NFC").split(/[\\/]+/).filter(Boolean);
   for (const part of parts) {
-    if (part === "." || part === ".." || FORBIDDEN_CHARS.test(part)) throw new RequestError("Đường dẫn thư mục không hợp lệ.");
+    if (part === "." || part === ".." || FORBIDDEN_CHARS.test(part)) throw new RequestError(t("Đường dẫn thư mục không hợp lệ."));
   }
-  if (parts.length > MAX_FOLDER_DEPTH) throw new RequestError("Thư mục lồng nhau quá sâu.");
+  if (parts.length > MAX_FOLDER_DEPTH) throw new RequestError(t("Thư mục lồng nhau quá sâu."));
   return parts;
 }
 
@@ -81,17 +82,17 @@ export function parseRel(raw: unknown): string[] {
 export async function resolveInside(root: string, raw: unknown, mustExist = true): Promise<{ abs: string; rel: string }> {
   const parts = parseRel(raw);
   const abs = join(resolve(root), ...parts);
-  if (!isInside(root, abs)) throw new RequestError("Đường dẫn nằm ngoài thư viện.", 403);
+  if (!isInside(root, abs)) throw new RequestError(t("Đường dẫn nằm ngoài thư viện."), 403);
   if (mustExist) {
     let real: string;
     let realRoot: string;
     try {
       [real, realRoot] = await Promise.all([realpath(abs), realpath(root)]);
     } catch {
-      throw new RequestError("Không tìm thấy thư mục (có thể đã bị đổi tên hoặc xóa).", 404);
+      throw new RequestError(t("Không tìm thấy thư mục (có thể đã bị đổi tên hoặc xóa)."), 404);
     }
-    if (!isInside(realRoot, real)) throw new RequestError("Đường dẫn nằm ngoài thư viện.", 403);
-    if (!(await stat(abs)).isDirectory()) throw new RequestError("Đây không phải thư mục.", 400);
+    if (!isInside(realRoot, real)) throw new RequestError(t("Đường dẫn nằm ngoài thư viện."), 403);
+    if (!(await stat(abs)).isDirectory()) throw new RequestError(t("Đây không phải thư mục."), 400);
   }
   return { abs, rel: parts.join("/") };
 }
@@ -192,7 +193,7 @@ export async function copyUnique(src: string, destDir: string, name = basename(s
       if (errnoCode(error) !== "EEXIST") throw error;
     }
   }
-  throw new RequestError("Thư mục đã có quá nhiều file trùng tên.");
+  throw new RequestError(t("Thư mục đã có quá nhiều file trùng tên."));
 }
 
 /** Ghi file mới vào thư mục, không bao giờ ghi đè. */
@@ -206,7 +207,7 @@ export async function writeUnique(destDir: string, name: string, bytes: Uint8Arr
       if (errnoCode(error) !== "EEXIST") throw error;
     }
   }
-  throw new RequestError("Thư mục đã có quá nhiều file trùng tên.");
+  throw new RequestError(t("Thư mục đã có quá nhiều file trùng tên."));
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -240,7 +241,7 @@ export async function moveUnique(src: string, destDir: string, name = basename(s
       return dest;
     }
   }
-  throw new RequestError("Thư mục đích đã có quá nhiều file trùng tên.");
+  throw new RequestError(t("Thư mục đích đã có quá nhiều file trùng tên."));
 }
 
 // ---------- Thùng rác ----------
@@ -297,21 +298,21 @@ export async function trashDefault(path: string): Promise<void> {
     await moveUnique(path, testDir);
     return;
   }
-  if (process.platform !== "win32") throw new RequestError("Máy này chưa hỗ trợ chuyển file vào Thùng rác.", 501);
+  if (process.platform !== "win32") throw new RequestError(t("Máy này chưa hỗ trợ chuyển file vào Thùng rác."), 501);
   const encoded = Buffer.from(RECYCLE_SCRIPT, "utf16le").toString("base64");
   const output = await new Promise<string>((done, fail) => {
     execFile(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
       { windowsHide: true, encoding: "utf8", timeout: 60_000, env: { ...process.env, PAPER_READER_TRASH_TARGET: path } },
-      (error, stdout) => (error ? fail(new RequestError("Không chuyển được vào Thùng rác.", 500)) : done(String(stdout).trim())),
+      (error, stdout) => (error ? fail(new RequestError(t("Không chuyển được vào Thùng rác."), 500)) : done(String(stdout).trim())),
     );
   });
   if (output === "0" || output === "missing") return;
-  if (output === "nobin") throw new RequestError("Ổ đĩa này không có Thùng rác nên Paper Reader không xóa. Bạn có thể tự xóa file trong File Explorer.", 409);
+  if (output === "nobin") throw new RequestError(t("Ổ đĩa này không có Thùng rác nên Paper Reader không xóa. Bạn có thể tự xóa file trong File Explorer."), 409);
   const code = Number(output);
-  if (code === 32 || code === 0x20) throw new RequestError("File đang được mở trong ứng dụng khác. Hãy đóng file rồi thử lại.", 409);
-  if (code === 5) throw new RequestError("Windows không cho phép xóa file này (không đủ quyền).", 403);
-  if (code === 1223) throw new RequestError("Việc chuyển vào Thùng rác đã bị hủy.", 409);
-  throw new RequestError(`Không chuyển được vào Thùng rác (mã lỗi ${output || "?"}).`, 500);
+  if (code === 32 || code === 0x20) throw new RequestError(t("File đang được mở trong ứng dụng khác. Hãy đóng file rồi thử lại."), 409);
+  if (code === 5) throw new RequestError(t("Windows không cho phép xóa file này (không đủ quyền)."), 403);
+  if (code === 1223) throw new RequestError(t("Việc chuyển vào Thùng rác đã bị hủy."), 409);
+  throw new RequestError(t("Không chuyển được vào Thùng rác (mã lỗi {code}).", { code: output || "?" }), 500);
 }

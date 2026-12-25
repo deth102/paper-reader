@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import { t } from "../../../shared/i18n.ts";
 import { type Annotation, type AnnotationColor, COLOR_ORDER, COLORS, type ExplainMode } from "../../../shared/types.ts";
 import { Icon } from "../Icon.tsx";
 import { clamp } from "../util.ts";
@@ -7,7 +8,10 @@ import { describeAnnotation } from "./annotations.ts";
 import type { Anchor } from "./overlay.ts";
 import type { PageSelection } from "./selection.ts";
 
-/** Khung nổi đặt cạnh một điểm trên màn hình, tự né mép cửa sổ. */
+/**
+ * Khung nổi đặt ngay dưới một điểm trên màn hình, tự né mép cửa sổ. Không đủ chỗ bên dưới thì
+ * lật lên trên `anchor.flipY` (mặc định chính điểm đó).
+ */
 function Floating({ anchor, children, className, onClose }: { anchor: Anchor; children: ComponentChildren; className: string; onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: anchor.x, top: anchor.y + 12 });
@@ -16,9 +20,9 @@ function Floating({ anchor, children, className, onClose }: { anchor: Anchor; ch
     if (!el) return;
     const { width, height } = el.getBoundingClientRect();
     let top = anchor.y + 14;
-    if (top + height > window.innerHeight - 8) top = anchor.y - height - 14;
+    if (top + height > window.innerHeight - 8) top = (anchor.flipY ?? anchor.y) - height - 14;
     setPos({ left: clamp(anchor.x - width / 2, 8, window.innerWidth - width - 8), top: clamp(top, 8, window.innerHeight - height - 8) });
-  }, [anchor.x, anchor.y]);
+  }, [anchor.x, anchor.y, anchor.flipY]);
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
@@ -52,8 +56,8 @@ function ColorDots({ value, onPick, title }: { value?: AnnotationColor; onPick(c
           key={c}
           class={`pr-color-dot${value === c ? " is-active" : ""}`}
           style={{ background: COLORS[c].hex }}
-          title={`${title ?? "Bôi màu"} ${COLORS[c].label.toLowerCase()}`}
-          aria-label={`${title ?? "Bôi màu"} ${COLORS[c].label.toLowerCase()}`}
+          title={`${title ?? t("Bôi màu")} ${COLORS[c].label.toLowerCase()}`}
+          aria-label={`${title ?? t("Bôi màu")} ${COLORS[c].label.toLowerCase()}`}
           aria-pressed={value === c}
           onClick={() => onPick(c)}
         />
@@ -78,10 +82,10 @@ export function SelectionPopup({ anchor, onHighlight, onExplain, onAsk, onCopy, 
     <Floating anchor={anchor} className="pr-selpop" onClose={onClose}>
       <div class="pr-selpop-row">
         <ColorDots onPick={(c) => onHighlight(c, false)} />
-        <button class="pr-pop-btn" title="Bôi màu và viết ghi chú" onClick={() => onHighlight(color, true)}>
-          <Icon name="sticky-note" size={15} /> Ghi chú
+        <button class="pr-pop-btn" title={t("Bôi màu và viết ghi chú")} onClick={() => onHighlight(color, true)}>
+          <Icon name="sticky-note" size={15} /> {t("Ghi chú")}
         </button>
-        <button class="pr-pop-btn is-icon" title="Sao chép" aria-label="Sao chép" onClick={onCopy}>
+        <button class="pr-pop-btn is-icon" title={t("Sao chép")} aria-label={t("Sao chép")} onClick={onCopy}>
           <Icon name="copy" size={15} />
         </button>
       </div>
@@ -90,16 +94,16 @@ export function SelectionPopup({ anchor, onHighlight, onExplain, onAsk, onCopy, 
           <Icon name="sparkles" size={14} /> AI
         </span>
         <button class="pr-pop-btn" onClick={() => onExplain("explain")}>
-          <Icon name="lightbulb" size={15} /> Giải thích
+          <Icon name="lightbulb" size={15} /> {t("Giải thích")}
         </button>
         <button class="pr-pop-btn" onClick={() => onExplain("translate-explain")}>
-          <Icon name="languages" size={15} /> Dịch & giải thích
+          <Icon name="languages" size={15} /> {t("Dịch & giải thích")}
         </button>
         <button class="pr-pop-btn" onClick={() => onExplain("math")}>
-          <Icon name="sigma" size={15} /> Công thức
+          <Icon name="sigma" size={15} /> {t("Công thức")}
         </button>
         <button class="pr-pop-btn" onClick={onAsk}>
-          <Icon name="message-circle-question-mark" size={15} /> Hỏi…
+          <Icon name="message-circle-question-mark" size={15} /> {t("Hỏi…")}
         </button>
       </div>
     </Floating>
@@ -137,29 +141,29 @@ export function AnnotationPopover({ anchor, annotation: a, autoFocus, onChange, 
     <Floating anchor={anchor} className="pr-annpop" onClose={onClose}>
       <div class="pr-annpop-head">
         <span>
-          {describeAnnotation(a)} · tr. {a.page}
+          {describeAnnotation(a)} · {t("tr. {page}", { page: a.page })}
         </span>
-        <button class="icon-btn is-small is-danger" title="Xóa (Delete)" aria-label="Xóa chú thích" onClick={onDelete}>
+        <button class="icon-btn is-small is-danger" title={t("Xóa (Delete)")} aria-label={t("Xóa chú thích")} onClick={onDelete}>
           <Icon name="trash" size={15} />
         </button>
       </div>
-      <ColorDots value={a.color} title="Đổi sang màu" onPick={(c) => onChange({ color: c })} />
+      <ColorDots value={a.color} title={t("Đổi sang màu")} onPick={(c) => onChange({ color: c })} />
       {a.type === "highlight" && <div class="pr-annpop-text">«{a.text.length > 280 ? `${a.text.slice(0, 280)}…` : a.text}»</div>}
       {a.type === "textbox" && (
         <div class="pr-annpop-row">
           <button class="pr-pop-btn" onClick={onEditText}>
-            <Icon name="pencil" size={15} /> Sửa chữ
+            <Icon name="pencil" size={15} /> {t("Sửa chữ")}
           </button>
-          <button class="pr-pop-btn is-icon" title="Chữ nhỏ hơn" aria-label="Chữ nhỏ hơn" onClick={() => onChange({ fontSize: Math.max(6, a.fontSize - 1) })}>
+          <button class="pr-pop-btn is-icon" title={t("Chữ nhỏ hơn")} aria-label={t("Chữ nhỏ hơn")} onClick={() => onChange({ fontSize: Math.max(6, a.fontSize - 1) })}>
             <Icon name="a-arrow-down" size={16} />
           </button>
-          <button class="pr-pop-btn is-icon" title="Chữ to hơn" aria-label="Chữ to hơn" onClick={() => onChange({ fontSize: Math.min(36, a.fontSize + 1) })}>
+          <button class="pr-pop-btn is-icon" title={t("Chữ to hơn")} aria-label={t("Chữ to hơn")} onClick={() => onChange({ fontSize: Math.min(36, a.fontSize + 1) })}>
             <Icon name="a-arrow-up" size={16} />
           </button>
-          <button class="pr-pop-btn is-icon" title="Ô chữ hẹp hơn" aria-label="Ô chữ hẹp hơn" onClick={() => onChange({ w: Math.max(0.08, a.w - 0.04) })}>
+          <button class="pr-pop-btn is-icon" title={t("Ô chữ hẹp hơn")} aria-label={t("Ô chữ hẹp hơn")} onClick={() => onChange({ w: Math.max(0.08, a.w - 0.04) })}>
             <Icon name="chevrons-right-left" size={16} />
           </button>
-          <button class="pr-pop-btn is-icon" title="Ô chữ rộng hơn" aria-label="Ô chữ rộng hơn" onClick={() => onChange({ w: Math.min(1 - a.x, a.w + 0.04) })}>
+          <button class="pr-pop-btn is-icon" title={t("Ô chữ rộng hơn")} aria-label={t("Ô chữ rộng hơn")} onClick={() => onChange({ w: Math.min(1 - a.x, a.w + 0.04) })}>
             <Icon name="chevrons-left-right" size={16} />
           </button>
         </div>
@@ -168,7 +172,7 @@ export function AnnotationPopover({ anchor, annotation: a, autoFocus, onChange, 
         ref={textareaRef}
         class="pr-annpop-note"
         rows={a.type === "note" ? 6 : 3}
-        placeholder={a.type === "note" ? "Nội dung ghi chú…" : "Thêm ghi chú…"}
+        placeholder={a.type === "note" ? t("Nội dung ghi chú…") : t("Thêm ghi chú…")}
         value={note}
         onInput={(e) => setNote((e.target as HTMLTextAreaElement).value)}
         onBlur={() => {
@@ -182,7 +186,7 @@ export function AnnotationPopover({ anchor, annotation: a, autoFocus, onChange, 
       {a.type === "highlight" && (
         <div class="pr-annpop-row">
           <button class="pr-pop-btn" onClick={onAskAi}>
-            <Icon name="sparkles" size={15} /> Hỏi AI về đoạn này
+            <Icon name="sparkles" size={15} /> {t("Hỏi AI về đoạn này")}
           </button>
         </div>
       )}

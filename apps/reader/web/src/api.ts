@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.ts";
 import type {
   Annotation,
   AnnotationsResponse,
@@ -11,6 +12,8 @@ import type {
   LibraryScope,
   LibraryTurn,
   PaperRecord,
+  RemoteInfo,
+  RemoteNetwork,
   Settings,
   StreamEvent,
   TurnRequest,
@@ -29,8 +32,32 @@ export class ApiError extends Error {
   }
 }
 
+/** Máy (iPad) đã bị thu hồi hay chưa ghép nối: tải lại trang để hiện trang ghép nối (chỉ một lần). */
+let reloading = false;
+function backToPairing(): void {
+  if (reloading) return;
+  reloading = true;
+  location.reload();
+}
+
+/**
+ * fetch tới máy chủ Paper Reader. Mất mạng thì báo bằng tiếng Việt thay vì "Failed to fetch".
+ * Mã 401 chỉ đến từ cổng "Dùng trên iPad": máy này đã bị thu hồi.
+ */
+async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(input, init);
+  } catch (error) {
+    if ((error as Error).name === "AbortError") throw error;
+    throw new ApiError(t("Không kết nối được với Paper Reader trên máy tính."), 0);
+  }
+  if (res.status === 401) backToPairing();
+  return res;
+}
+
 async function request<T>(method: string, path: string, body?: unknown, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     method,
     headers: body !== undefined ? { ...HEADERS, "Content-Type": "application/json" } : HEADERS,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -38,7 +65,7 @@ async function request<T>(method: string, path: string, body?: unknown, init: Re
   });
   const isJson = res.headers.get("content-type")?.includes("json");
   const data = isJson ? await res.json() : null;
-  if (!res.ok) throw new ApiError((data as { error?: string } | null)?.error ?? `Lỗi máy chủ (${res.status}).`, res.status);
+  if (!res.ok) throw new ApiError((data as { error?: string } | null)?.error ?? t("Lỗi máy chủ ({status}).", { status: res.status }), res.status);
   return data as T;
 }
 
@@ -56,6 +83,12 @@ export const api = {
   status: (refresh = false) => request<AppStatus>("GET", `/api/status${refresh ? "?refresh=1" : ""}`),
   updateSettings: (patch: Partial<Settings>) => request<Settings>("PUT", "/api/settings", patch),
 
+  // ---------- Dùng trên iPad (chỉ trên máy tính) ----------
+  remoteInfo: () => request<RemoteInfo>("GET", "/api/remote"),
+  configureRemote: (patch: { enabled?: boolean; port?: number; network?: RemoteNetwork }) => request<RemoteInfo>("PUT", "/api/remote", patch),
+  newRemoteCode: () => request<RemoteInfo>("POST", "/api/remote/code", {}),
+  revokeRemoteDevice: (id: string) => request<RemoteInfo>("DELETE", `/api/remote/devices/${encodeURIComponent(id)}`),
+
   // ---------- Thư viện ----------
   library: () => request<LibraryInfo>("GET", "/api/library"),
   refreshLibrary: () => request<LibraryInfo>("POST", "/api/library/refresh", {}),
@@ -68,13 +101,13 @@ export const api = {
   /** Chọn file PDF bằng hộp thoại của Windows và chép vào thư mục. */
   addPapers: (folder: string) => request<AddResult & { cancelled?: boolean }>("POST", "/api/library/add", { folder }),
   async uploadPaper(file: File, folder: string): Promise<PaperRecord> {
-    const res = await fetch(`/api/library/upload?folder=${encodeURIComponent(folder)}`, {
+    const res = await apiFetch(`/api/library/upload?folder=${encodeURIComponent(folder)}`, {
       method: "POST",
       headers: { ...HEADERS, "X-File-Name": encodeURIComponent(file.name) },
       body: file,
     });
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError((data as { error?: string } | null)?.error ?? "Không thêm được file.", res.status);
+    if (!res.ok) throw new ApiError((data as { error?: string } | null)?.error ?? t("Không thêm được file."), res.status);
     return data as PaperRecord;
   },
   revealFolder: (folder: string) => request<{ ok: boolean }>("POST", "/api/library/reveal", { folder }),
@@ -83,7 +116,7 @@ export const api = {
   // ---------- Bài báo ----------
   paper: (id: string) => request<PaperRecord>("GET", `/api/papers/${id}`),
   renamePaper: (id: string, title: string) => request<PaperRecord>("PATCH", `/api/papers/${id}`, { title }),
-  /** Tên bài đoán từ trang đầu PDF (không ghi đè tên bạn tự đặt hay tên Claude đọc được). */
+  /** Tên bài đoán từ trang đầu PDF (không ghi đè tên bạn tự đặt hay tên AI đọc được). */
   guessTitle: (id: string, guess: { title?: string }) => request<PaperRecord>("PATCH", `/api/papers/${id}`, { guess }),
   movePaper: (id: string, folder: string) => request<PaperRecord>("POST", `/api/papers/${id}/move`, { folder }),
   /** Đưa file vào Thùng rác (dữ liệu của bài vẫn giữ cho tới khi dọn). */
@@ -100,26 +133,26 @@ export const api = {
   },
   pageImages: (id: string) => request<{ longEdge: number | null; pages: number[] }>("GET", `/api/papers/${id}/page-images`),
   async savePageImage(id: string, page: number, longEdge: number, jpeg: Blob): Promise<void> {
-    const res = await fetch(`/api/papers/${id}/page-images/${page}`, {
+    const res = await apiFetch(`/api/papers/${id}/page-images/${page}`, {
       method: "PUT",
       headers: { ...HEADERS, "X-Long-Edge": String(longEdge), "Content-Type": "image/jpeg" },
       body: jpeg,
     });
     if (!res.ok) {
       const data = await res.json().catch(() => null);
-      throw new Error((data as { error?: string } | null)?.error ?? "Không gửi được ảnh trang.");
+      throw new Error((data as { error?: string } | null)?.error ?? t("Không gửi được ảnh trang."));
     }
   },
   embedStatus: (id: string) => request<EmbedStatus>("GET", `/api/papers/${id}/embed`),
   setEmbed: (id: string, enabled: boolean) => request<EmbedStatus>("POST", `/api/papers/${id}/embed`, { enabled }),
   revealPaper: (id: string) => request<{ ok: boolean }>("POST", `/api/papers/${id}/reveal`, {}),
   async saveAppearance(id: string, annotationId: string, key: string, png: Uint8Array): Promise<void> {
-    const res = await fetch(`/api/papers/${id}/appearances/${encodeURIComponent(annotationId)}`, {
+    const res = await apiFetch(`/api/papers/${id}/appearances/${encodeURIComponent(annotationId)}`, {
       method: "PUT",
       headers: { ...HEADERS, "X-Appearance-Key": key, "Content-Type": "image/png" },
       body: png as BlobPart,
     });
-    if (!res.ok) throw new Error("Không lưu được ảnh ô chữ.");
+    if (!res.ok) throw new Error(t("Không lưu được ảnh ô chữ."));
   },
 
   // ---------- Trợ lý AI của từng bài ----------
@@ -147,9 +180,9 @@ export const api = {
 
   // ---------- Hỏi các bài trong một thư mục ----------
   libraryChat: (scope: LibraryScope) => request<LibraryChatInfo>("GET", `/api/library-chat?${scopeQuery(scope)}`),
-  /** Các bài sẽ được gửi kèm câu hỏi (tìm ngay trên máy, không gọi Claude). */
-  libraryPreview: (scope: LibraryScope, question: string, signal?: AbortSignal) =>
-    request<LibraryContextPreview>("POST", "/api/library-chat/preview", { question, scope }, { signal }),
+  /** Các bài sẽ được gửi kèm câu hỏi (tìm ngay trên máy, không gọi AI). `model`: model đang chọn (đổi bên thì gửi lại đủ ghi chú). */
+  libraryPreview: (scope: LibraryScope, question: string, model: string, signal?: AbortSignal) =>
+    request<LibraryContextPreview>("POST", "/api/library-chat/preview", { question, scope, model }, { signal }),
   cancelLibraryTurn: (scope: LibraryScope) => request<{ cancelled: boolean }>("POST", "/api/library-chat/cancel", { scope }),
   resetLibraryChat: (scope: LibraryScope) => request<LibraryChatInfo>("POST", "/api/library-chat/reset", { scope }),
 };
@@ -174,14 +207,14 @@ async function readNdjson<T extends ChatTurn>(res: Response, onEvent: (event: St
 }
 
 async function postStream<T extends ChatTurn>(path: string, body: unknown, onEvent: (event: StreamEvent<T>) => void): Promise<void> {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     method: "POST",
     headers: { ...HEADERS, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    throw new ApiError((data as { error?: string } | null)?.error ?? `Lỗi máy chủ (${res.status}).`, res.status);
+    throw new ApiError((data as { error?: string } | null)?.error ?? t("Lỗi máy chủ ({status}).", { status: res.status }), res.status);
   }
   await readNdjson(res, onEvent);
 }
@@ -193,7 +226,7 @@ export function streamTurn(paperId: string, turnRequest: TurnRequest, onEvent: (
 
 /** Theo dõi lượt đang chạy dở (sau khi tải lại trang). Trả về false nếu không có lượt nào. */
 export async function streamLive(paperId: string, onEvent: (event: StreamEvent) => void): Promise<boolean> {
-  const res = await fetch(`/api/papers/${paperId}/chat/live`);
+  const res = await apiFetch(`/api/papers/${paperId}/chat/live`);
   if (res.status === 204 || !res.ok) return false;
   await readNdjson(res, onEvent);
   return true;
@@ -209,7 +242,7 @@ export function streamLibraryTurn(
 
 /** Theo dõi câu trả lời đang chạy dở (sau khi tải lại trang hoặc mở lại khung Hỏi). */
 export async function streamLibraryLive(scope: LibraryScope, onEvent: (event: StreamEvent<LibraryTurn>) => void): Promise<boolean> {
-  const res = await fetch(`/api/library-chat/live?${scopeQuery(scope)}`);
+  const res = await apiFetch(`/api/library-chat/live?${scopeQuery(scope)}`);
   if (res.status === 204 || !res.ok) return false;
   await readNdjson(res, onEvent);
   return true;

@@ -1,39 +1,49 @@
 /*
- * Khung "Hỏi" ở màn hình Đồ thị: hỏi Claude về các bài trong phạm vi đang chọn (một thư mục, bài chưa xếp,
+ * Khung "Hỏi" ở màn hình Đồ thị: hỏi AI (Claude hoặc Codex) về các bài trong phạm vi đang chọn (một thư mục, bài chưa xếp,
  * hay cả thư viện). Mỗi phạm vi là một cuộc trò chuyện riêng. App tìm ghi chú liên quan ngay trên máy
  * và chỉ gửi phần đó (không gửi lại PDF), nên tốn rất ít hạn mức.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { dateLocale, t } from "../../../shared/i18n.ts";
 import { referencedPaperIds } from "../../../shared/paperRefs.ts";
-import { type LibraryContextPreview, type LibraryScope, type LibraryTurn, shortModelName } from "../../../shared/types.ts";
+import { type LibraryContextPreview, type LibraryScope, type LibraryTurn, type Provider, providerName, shortModelName } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { rich } from "../i18n.tsx";
 import { Icon } from "../Icon.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
 import type { LiveStatus } from "../reader/chat.ts";
 import { answerToMarkdown, decoratePaperRefs, renderAnswerHtml } from "../reader/markdown.ts";
-import { useStore, useSubscribe } from "../store.ts";
-import { EmptyState, InlineConfirm, Spinner } from "../ui.tsx";
+import { appStatus, useStore, useSubscribe } from "../store.ts";
+import { useTouchFirst } from "../touch.ts";
+import { copyText, EmptyState, InlineConfirm, Spinner } from "../ui.tsx";
 import { openPaper, openSettings } from "../workspace.ts";
 import { LibraryChatController } from "./libraryChat.ts";
 import { library, scopeLabel } from "./libraryStore.ts";
 
-const STATUS_TEXT: Record<NonNullable<LiveStatus>, string> = {
-  starting: "Đang khởi động Claude Code…",
-  reading: "Đang gửi ghi chú cho Claude…",
-  thinking: "Claude đang suy nghĩ…",
-  writing: "",
-};
+function statusText(status: NonNullable<LiveStatus>, provider: Provider): string {
+  const name = providerName(provider);
+  switch (status) {
+    case "starting":
+      return provider === "codex" ? t("Đang khởi động Codex…") : t("Đang khởi động Claude Code…");
+    case "reading":
+      return t("Đang gửi ghi chú cho {name}…", { name });
+    case "thinking":
+      return t("{name} đang suy nghĩ…", { name });
+    case "writing":
+      return "";
+  }
+}
 
-/** Cuộc trò chuyện dài hơn mức này thì nhắc bắt đầu cuộc mới (mỗi lượt Claude đọc lại cả cuộc trò chuyện). */
+/** Cuộc trò chuyện dài hơn mức này thì nhắc bắt đầu cuộc mới (mỗi lượt AI đọc lại cả cuộc trò chuyện). */
 const LONG_CONVERSATION = 12;
 
 function quickQuestions(scope: LibraryScope): string[] {
-  const here = scope.kind === "all" ? "các bài tôi đã đọc" : "các bài ở đây";
+  const all = scope.kind === "all";
   return [
-    `${here.charAt(0).toUpperCase()}${here.slice(1)} giải quyết những vấn đề gì, bằng phương pháp nào?`,
-    "So sánh phương pháp và kết quả của các bài cùng chủ đề.",
-    "Những dataset và metric nào được dùng nhiều nhất?",
-    `Từ ${here}, còn những khoảng trống nghiên cứu nào?`,
+    all ? t("Các bài tôi đã đọc giải quyết những vấn đề gì, bằng phương pháp nào?") : t("Các bài ở đây giải quyết những vấn đề gì, bằng phương pháp nào?"),
+    t("So sánh phương pháp và kết quả của các bài cùng chủ đề."),
+    t("Những dataset và metric nào được dùng nhiều nhất?"),
+    all ? t("Từ các bài tôi đã đọc, còn những khoảng trống nghiên cứu nào?") : t("Từ các bài ở đây, còn những khoảng trống nghiên cứu nào?"),
   ];
 }
 
@@ -55,22 +65,22 @@ function controllerFor(scope: LibraryScope): LibraryChatController {
 }
 
 function tokens(chars: number): string {
-  return `~${Math.max(100, Math.round(chars / 3.5 / 100) * 100).toLocaleString("vi-VN")} token`;
+  return t("~{n} token", { n: Math.max(100, Math.round(chars / 3.5 / 100) * 100).toLocaleString(dateLocale()) });
 }
 
 function formatDuration(ms?: number): string {
   if (!ms) return "";
   const s = Math.round(ms / 1000);
-  return s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút ${s % 60} giây`;
+  return s < 60 ? t("{s} giây", { s }) : t("{m} phút {s} giây", { m: Math.floor(s / 60), s: s % 60 });
 }
 
 /** Dòng nhỏ dưới câu hỏi: ghi chú nào đã được gửi kèm. */
 function contextLine(turn: LibraryTurn): string {
-  if (turn.status === "pending" && !turn.papers.length && !turn.contextChars) return "Đang tìm ghi chú liên quan…";
-  if (turn.fallback) return `Câu hỏi chung: gửi phần chính trong ghi chú của ${turn.papers.length} bài mở gần đây (${tokens(turn.contextChars ?? 0)})`;
-  if (turn.contextChars) return `Gửi kèm ghi chú của ${turn.papers.length} bài (${tokens(turn.contextChars)}), không gửi PDF`;
-  if (turn.papers.length) return "Dùng lại ghi chú đã gửi trong cuộc trò chuyện";
-  return "Không có ghi chú liên quan";
+  if (turn.status === "pending" && !turn.papers.length && !turn.contextChars) return t("Đang tìm ghi chú liên quan…");
+  if (turn.fallback) return t("Câu hỏi chung: gửi phần chính trong ghi chú của {n} bài mở gần đây ({tokens})", { n: turn.papers.length, tokens: tokens(turn.contextChars ?? 0) });
+  if (turn.contextChars) return t("Gửi kèm ghi chú của {n} bài ({tokens}), không gửi PDF", { n: turn.papers.length, tokens: tokens(turn.contextChars) });
+  if (turn.papers.length) return t("Dùng lại ghi chú đã gửi trong cuộc trò chuyện");
+  return t("Không có ghi chú liên quan");
 }
 
 function LibraryAnswer({ turn, titles }: { turn: LibraryTurn; titles: ReadonlyMap<string, string> }) {
@@ -104,14 +114,18 @@ interface TurnViewProps {
   turn: LibraryTurn;
   isLast: boolean;
   liveStatus: LiveStatus;
+  /** Chương trình đang trả lời lượt đang chạy. */
+  liveProvider: Provider;
   busy: boolean;
   titles: ReadonlyMap<string, string>;
   onRetry(question: string): void;
 }
 
-function TurnView({ turn, isLast, liveStatus, busy, titles, onRetry }: TurnViewProps) {
+function TurnView({ turn, isLast, liveStatus, liveProvider, busy, titles, onRetry }: TurnViewProps) {
   const pending = turn.status === "pending";
   const [copied, setCopied] = useState(false);
+  const status = liveStatus ? statusText(liveStatus, liveProvider) : "";
+  const missingProgram = turn.error?.kind === "claude-missing" || turn.error?.kind === "codex-missing";
   const text = turn.answer.map((b) => b.text).join("");
   const cited = referencedPaperIds(text, (id) => titles.has(id));
   const related = [
@@ -119,7 +133,7 @@ function TurnView({ turn, isLast, liveStatus, busy, titles, onRetry }: TurnViewP
     ...turn.papers.filter((p) => !cited.includes(p.id)).map((p) => ({ id: p.id, title: titles.get(p.id) ?? p.title, cited: false })),
   ];
   const copy = async () => {
-    await navigator.clipboard.writeText(answerToMarkdown(turn.answer));
+    if (!(await copyText(answerToMarkdown(turn.answer)))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -134,24 +148,24 @@ function TurnView({ turn, isLast, liveStatus, busy, titles, onRetry }: TurnViewP
       </div>
       <div class="pr-turn-a">
         {turn.answer.length > 0 && <LibraryAnswer turn={turn} titles={titles} />}
-        {pending && isLast && (liveStatus ? STATUS_TEXT[liveStatus] : turn.answer.length === 0) && (
+        {pending && isLast && (liveStatus ? status : turn.answer.length === 0) && (
           <div class="pr-thinking">
-            <Spinner /> {liveStatus ? STATUS_TEXT[liveStatus] : "Đang chờ…"}
+            <Spinner /> {liveStatus ? status : t("Đang chờ…")}
           </div>
         )}
-        {turn.status === "cancelled" && <div class="pr-muted">Đã dừng.</div>}
+        {turn.status === "cancelled" && <div class="pr-muted">{t("Đã dừng.")}</div>}
         {turn.error && turn.error.kind !== "cancelled" && (
           <div class="pr-error">
             <div>{turn.error.message}</div>
             <div class="pr-error-actions">
-              {(turn.error.kind === "claude-missing" || turn.error.kind === "auth" || turn.error.kind === "limit") && (
+              {(missingProgram || turn.error.kind === "auth" || turn.error.kind === "limit") && (
                 <button class="btn is-small" onClick={openSettings}>
-                  Mở cài đặt
+                  {t("Mở cài đặt")}
                 </button>
               )}
-              {turn.error.kind !== "claude-missing" && (
+              {!missingProgram && (
                 <button class="btn is-small" disabled={busy} onClick={() => onRetry(turn.question ?? "")}>
-                  <Icon name="rotate-ccw" size={14} /> Thử lại
+                  <Icon name="rotate-ccw" size={14} /> {t("Thử lại")}
                 </button>
               )}
             </div>
@@ -161,20 +175,20 @@ function TurnView({ turn, isLast, liveStatus, busy, titles, onRetry }: TurnViewP
           <>
             {related.length > 0 && (
               <div class="ask-related">
-                <div class="ask-related-title">Bài liên quan</div>
+                <div class="ask-related-title">{t("Bài liên quan")}</div>
                 {related.map((p) => (
                   <div key={p.id} class="ask-related-row">
-                    <button class="link ask-related-open" title="Mở bài" onClick={() => openPaper(p.id, { title: p.title })}>
+                    <button class="link ask-related-open" title={t("Mở bài")} onClick={() => openPaper(p.id, { title: p.title })}>
                       <Icon name="file-text" size={14} />
                       <span>{p.title}</span>
                     </button>
-                    {p.cited && <span class="tag">được nhắc tới</span>}
+                    {p.cited && <span class="tag">{t("được nhắc tới")}</span>}
                     <button
                       class="link ask-related-ask"
-                      title="Mở bài và điền sẵn câu hỏi này: Claude đọc cả bài để trả lời chi tiết hơn"
+                      title={t("Mở bài và điền sẵn câu hỏi này: AI đọc cả bài để trả lời chi tiết hơn")}
                       onClick={() => openPaper(p.id, { ask: turn.question, title: p.title })}
                     >
-                      Hỏi sâu trong bài này
+                      {t("Hỏi sâu trong bài này")}
                     </button>
                   </div>
                 ))}
@@ -182,10 +196,10 @@ function TurnView({ turn, isLast, liveStatus, busy, titles, onRetry }: TurnViewP
             )}
             <div class="pr-turn-footer">
               <button class="link" onClick={() => void copy()}>
-                <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Đã chép" : "Sao chép"}
+                <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? t("Đã chép") : t("Sao chép")}
               </button>
               <span class="pr-meta">
-                {[shortModelName(turn.model), formatDuration(turn.durationMs), turn.usage?.cacheReadTokens ? "đọc lại từ cache" : "", turn.stopReason === "max_tokens" ? "bị cắt vì quá dài" : ""]
+                {[shortModelName(turn.model), formatDuration(turn.durationMs), turn.usage?.cacheReadTokens ? t("đọc lại từ cache") : "", turn.stopReason === "max_tokens" ? t("bị cắt vì quá dài") : ""]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
@@ -198,18 +212,18 @@ function TurnView({ turn, isLast, liveStatus, busy, titles, onRetry }: TurnViewP
 }
 
 /** Dòng xem trước dưới ô nhập: ghi chú của những bài nào sẽ được gửi kèm. */
-function PreviewLine({ preview, titles }: { preview: LibraryContextPreview | null; titles: ReadonlyMap<string, string> }) {
+function PreviewLine({ preview, titles, name }: { preview: LibraryContextPreview | null; titles: ReadonlyMap<string, string>; name: string }) {
   if (!preview) return null;
   const names = preview.papers.map((p) => titles.get(p.id) ?? p.title);
-  const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} và ${names.length - 3} bài khác` : names.join(", ");
+  const list = names.length > 3 ? t("{names} và {n} bài khác", { names: names.slice(0, 3).join(", "), n: names.length - 3 }) : names.join(", ");
   let text: string;
-  if (preview.fallback) text = `Câu hỏi chung: sẽ gửi phần chính trong ghi chú của ${names.length} bài mở gần đây (${tokens(preview.chars)}).`;
-  else if (names.length && preview.chars) text = `Sẽ gửi kèm ghi chú của: ${list} (${tokens(preview.chars)}).`;
-  else if (names.length) text = `Ghi chú của ${list} đã có trong cuộc trò chuyện: không gửi lại.`;
-  else if (preview.followUp) text = "Không thấy ghi chú mới liên quan: Claude dùng ghi chú đã gửi trong cuộc trò chuyện.";
-  else text = "Không thấy ghi chú liên quan.";
+  if (preview.fallback) text = t("Câu hỏi chung: sẽ gửi phần chính trong ghi chú của {n} bài mở gần đây ({tokens}).", { n: names.length, tokens: tokens(preview.chars) });
+  else if (names.length && preview.chars) text = t("Sẽ gửi kèm ghi chú của: {list} ({tokens}).", { list, tokens: tokens(preview.chars) });
+  else if (names.length) text = t("Ghi chú của {list} đã có trong cuộc trò chuyện: không gửi lại.", { list });
+  else if (preview.followUp) text = t("Không thấy ghi chú mới liên quan: {name} dùng ghi chú đã gửi trong cuộc trò chuyện.", { name });
+  else text = t("Không thấy ghi chú liên quan.");
   return (
-    <div class="ask-preview" title="App tìm ghi chú liên quan ngay trên máy (không tốn token)">
+    <div class="ask-preview" title={t("App tìm ghi chú liên quan ngay trên máy (không tốn token)")}>
       <Icon name="scan-search" size={13} /> {text}
     </div>
   );
@@ -219,6 +233,11 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
   const chat = useMemo(() => controllerFor(scope), [scopeKey(scope)]);
   useSubscribe(chat);
   const { info } = useStore(library);
+  const model = useStore(appStatus)?.settings.model ?? "";
+  const touch = useTouchFirst();
+  // Bên sẽ trả lời: lượt đang chạy, hoặc lượt tới theo model đang chọn.
+  const provider = chat.liveProvider ?? chat.nextProvider(model);
+  const name = providerName(provider);
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<LibraryContextPreview | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -240,7 +259,7 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
     return map;
   }, [info, turns]);
 
-  // Xem trước ghi chú sẽ gửi (tìm trên máy, không gọi Claude).
+  // Xem trước ghi chú sẽ gửi (tìm trên máy, không gọi AI). Đổi model sang bên kia thì phiên mới phải nhận lại đủ ghi chú.
   useEffect(() => {
     const question = text.trim();
     if (!question || chat.busy) {
@@ -249,13 +268,13 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
     }
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      api.libraryPreview(chat.scope, question, controller.signal).then(setPreview, () => {});
+      api.libraryPreview(chat.scope, question, model, controller.signal).then(setPreview, () => {});
     }, 350);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [text, chat, chat.busy, turns.length]);
+  }, [text, chat, chat.busy, turns.length, model]);
 
   useLayoutEffect(() => {
     const el = listRef.current;
@@ -289,23 +308,21 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
     <div class="ask">
       <div class="ask-head">
         <div class="ask-scope">
-          <div class="ask-scope-name">Hỏi các bài: {scopeLabel(scope)}</div>
+          <div class="ask-scope-name">{t("Hỏi các bài: {name}", { name: scopeLabel(scope) })}</div>
           {stats && (
-            <div class="ask-stats">
-              {stats.withNotes}/{stats.papers} bài có ghi chú · {stats.withGraph} có đồ thị
-            </div>
+            <div class="ask-stats">{t("{notes}/{n} bài có ghi chú · {graphs} có đồ thị", { notes: stats.withNotes, n: stats.papers, graphs: stats.withGraph })}</div>
           )}
         </div>
         {chat.busy ? (
           <button class="btn is-small is-danger" onClick={() => void chat.cancel()}>
-            <Icon name="square" size={13} /> Dừng
+            <Icon name="square" size={13} /> {t("Dừng")}
           </button>
         ) : (
           <button
             class="icon-btn"
             disabled={turns.length === 0}
-            title="Cuộc trò chuyện mới"
-            aria-label="Cuộc trò chuyện mới"
+            title={t("Cuộc trò chuyện mới")}
+            aria-label={t("Cuộc trò chuyện mới")}
             onClick={() => setConfirmReset(true)}
           >
             <Icon name="square-pen" size={16} />
@@ -314,8 +331,8 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
       </div>
       {confirmReset && (
         <InlineConfirm
-          message="Xóa lịch sử hỏi đáp ở đây và bắt đầu cuộc trò chuyện mới?"
-          confirmLabel="Bắt đầu lại"
+          message={t("Xóa lịch sử hỏi đáp ở đây và bắt đầu cuộc trò chuyện mới?")}
+          confirmLabel={t("Bắt đầu lại")}
           onConfirm={async () => {
             await chat.reset();
             setConfirmReset(false);
@@ -327,22 +344,26 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
       <div class="ask-list" ref={listRef} onScroll={onScroll}>
         {!chat.loaded && (
           <div class="ask-loading">
-            <Spinner label="Đang tải" />
+            <Spinner label={t("Đang tải")} />
           </div>
         )}
         {chat.loaded && turns.length === 0 && (
           <div class="ask-empty">
             {empty ? (
-              <EmptyState icon="inbox" title="Chưa có bài nào ở đây" compact>
-                Chọn thư mục khác ở cột bên trái, hoặc thêm bài vào thư mục này ở tab Thư viện.
+              <EmptyState icon="inbox" title={t("Chưa có bài nào ở đây")} compact>
+                {t("Chọn thư mục khác ở cột bên trái, hoặc thêm bài vào thư mục này ở tab Thư viện.")}
               </EmptyState>
             ) : (
               <>
                 <p>
-                  Claude trả lời từ <b>đồ thị</b> và <b>ghi chú đã lưu</b> (tóm tắt, hỏi đáp, đoạn đánh dấu) của các bài ở đây. App tự tìm ghi chú liên
-                  quan và chỉ gửi phần đó, <b>không gửi lại PDF</b>. Chip tên bài trong câu trả lời mở đúng bài.
+                  {rich(
+                    t(
+                      "{name} trả lời từ <b>đồ thị</b> và <b>ghi chú đã lưu</b> (tóm tắt, hỏi đáp, đoạn đánh dấu) của các bài ở đây. App tự tìm ghi chú liên quan và chỉ gửi phần đó, <b>không gửi lại PDF</b>. Chip tên bài trong câu trả lời mở đúng bài.",
+                      { name },
+                    ),
+                  )}
                 </p>
-                {noNotes && <div class="notice">Các bài ở đây chưa có ghi chú. Hãy mở vài bài, tóm tắt hoặc hỏi Claude vài câu, rồi quay lại.</div>}
+                {noNotes && <div class="notice">{t("Các bài ở đây chưa có ghi chú. Hãy mở vài bài, tóm tắt hoặc hỏi AI vài câu, rồi quay lại.")}</div>}
                 <div class="quick">
                   {quickQuestions(scope).map((q) => (
                     <button key={q} class="chip-btn" disabled={chat.busy || noNotes} onClick={() => ask(q)}>
@@ -354,29 +375,31 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
             )}
           </div>
         )}
-        {turns.length >= LONG_CONVERSATION && <div class="notice">Cuộc trò chuyện đã dài: mỗi câu hỏi Claude đọc lại toàn bộ. Bắt đầu cuộc mới để tiết kiệm hạn mức.</div>}
+        {turns.length >= LONG_CONVERSATION && (
+          <div class="notice">{t("Cuộc trò chuyện đã dài: mỗi câu hỏi {name} đọc lại toàn bộ. Bắt đầu cuộc mới để tiết kiệm hạn mức.", { name })}</div>
+        )}
         {turns.map((turn, i) => (
-          <TurnView key={turn.id} turn={turn} isLast={i === turns.length - 1} liveStatus={chat.liveStatus} busy={chat.busy} titles={titles} onRetry={ask} />
+          <TurnView key={turn.id} turn={turn} isLast={i === turns.length - 1} liveStatus={chat.liveStatus} liveProvider={provider} busy={chat.busy} titles={titles} onRetry={ask} />
         ))}
         {chat.error && (
           <div class="pr-error">
             {chat.error}{" "}
             <button class="link" onClick={() => chat.clearError()}>
-              Đóng
+              {t("Đóng")}
             </button>
           </div>
         )}
       </div>
       <div class="ask-input">
         {/* Dòng xem trước nằm trên ô nhập: hiện ra thì danh sách tin nhắn co lại, ô nhập không nhảy. */}
-        <PreviewLine preview={preview} titles={titles} />
+        <PreviewLine preview={preview} titles={titles} name={name} />
         <div class="pr-input-row">
           <textarea
             ref={inputRef}
             class="pr-input"
             rows={2}
-            placeholder="Hỏi về các bài ở đây… (Enter để gửi)"
-            aria-label="Câu hỏi về các bài"
+            placeholder={touch ? t("Hỏi về các bài ở đây…") : t("Hỏi về các bài ở đây… (Enter để gửi)")}
+            aria-label={t("Câu hỏi về các bài")}
             value={text}
             disabled={empty}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
@@ -388,7 +411,7 @@ export function AskPanel({ scope }: { scope: LibraryScope }) {
               }
             }}
           />
-          <button class="btn is-primary pr-send" disabled={chat.busy || !text.trim()} onClick={submit} title="Gửi" aria-label="Gửi câu hỏi">
+          <button class="btn is-primary pr-send" disabled={chat.busy || !text.trim()} onClick={submit} title={t("Gửi")} aria-label={t("Gửi câu hỏi")}>
             <Icon name="send-horizontal" size={17} />
           </button>
         </div>

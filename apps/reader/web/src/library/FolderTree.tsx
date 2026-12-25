@@ -6,10 +6,12 @@
 import { type ComponentChildren, Fragment } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { folderNameProblem } from "../../../shared/folderName.ts";
+import { t } from "../../../shared/i18n.ts";
 import type { LibraryInfo, LibraryScope } from "../../../shared/types.ts";
+import { rich } from "../i18n.tsx";
 import { Icon } from "../Icon.tsx";
 import type { IconName } from "../icons.ts";
-import { useStore } from "../store.ts";
+import { isRemote, useStore } from "../store.ts";
 import { Flag, InlineConfirm, Menu, type MenuEntry } from "../ui.tsx";
 import { setExpanded, workspace } from "../workspace.ts";
 import { createFolder, deleteFolder, movePaper, PAPER_DRAG_TYPE, renameFolder, revealFolder, uploadFiles } from "./actions.ts";
@@ -74,6 +76,8 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
   const counts = useMemo(() => folderCounts(info), [info]);
   const [focusKey, setFocusKey] = useState<string>(scopeKey(selected));
   const [creating, setCreating] = useState<{ parent: string } | null>(null);
+  // Mỗi ô nhập chỉ đóng chính nó: tạo thư mục xong (máy chủ trả lời muộn) không được đóng ô vừa mở cho thư mục khác.
+  const closeCreating = (request: { parent: string }) => () => setCreating((current) => (current === request ? null : current));
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
@@ -94,8 +98,8 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
 
   const rows = useMemo(() => {
     const list: Row[] = [
-      { key: "all", scope: { kind: "all" }, label: "Tất cả bài", icon: "files", count: info.papers.length },
-      { key: "unfiled", scope: { kind: "unfiled" }, label: "Chưa xếp thư mục", icon: "inbox", count: counts.get("") ?? 0 },
+      { key: "all", scope: { kind: "all" }, label: t("Tất cả bài"), icon: "files", count: info.papers.length },
+      { key: "unfiled", scope: { kind: "unfiled" }, label: t("Chưa xếp thư mục"), icon: "inbox", count: counts.get("") ?? 0 },
     ];
     const walk = (nodes: TreeNode[]) => {
       for (const node of nodes) {
@@ -111,9 +115,18 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
     if (!rows.some((r) => r.key === focusKey)) setFocusKey(selectedKey);
   }, [rows, focusKey, selectedKey]);
 
-  const focusRow = (key: string) => {
+  /**
+   * Đưa focus tới một dòng. `onlyIfLost` (lúc menu vừa đóng): chỉ làm khi focus sắp bị mất, vì mục vừa
+   * chọn trong menu có thể đã mở ô nhập tên (thư mục con mới, đổi tên) đang giữ focus; giật focus đi
+   * thì ô đó tự đóng mà không tạo gì.
+   */
+  const focusRow = (key: string, onlyIfLost = false) => {
     setFocusKey(key);
-    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus());
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (onlyIfLost && active && active !== document.body && !active.closest(".menu")) return;
+      listRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+    });
   };
 
   const hasSubfolders = (path: string) => info.folders.some((f) => f.toLowerCase().startsWith(`${path.toLowerCase()}/`));
@@ -121,23 +134,23 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
   const menuEntries = (path: string): MenuEntry[] => {
     const empty = (counts.get(path.toLowerCase()) ?? 0) === 0 && !hasSubfolders(path);
     return [
-      { label: "Thư mục con mới", icon: "folder-plus", onSelect: () => setCreating({ parent: path }), disabled: path.split("/").length >= 6 },
-      { label: "Đổi tên", icon: "folder-pen", hint: "F2", onSelect: () => setRenaming(path) },
+      { label: t("Thư mục con mới"), icon: "folder-plus", onSelect: () => setCreating({ parent: path }), disabled: path.split("/").length >= 6 },
+      { label: t("Đổi tên"), icon: "folder-pen", hint: "F2", onSelect: () => setRenaming(path) },
       {
         kind: "swatches",
-        label: "Màu cờ",
+        label: t("Màu cờ"),
         colors: FOLDER_PALETTE,
         value: folderColor(path),
         onPick: (color) => setFolderColor(path, color),
       },
-      { label: "Mở trong File Explorer", icon: "folder-open", onSelect: () => void revealFolder(path) },
+      ...(isRemote() ? [] : [{ label: t("Mở trong File Explorer"), icon: "folder-open" as const, onSelect: () => void revealFolder(path) }]),
       { kind: "separator" },
       {
-        label: "Xóa thư mục",
+        label: t("Xóa thư mục"),
         icon: "folder-x",
         danger: true,
         disabled: !empty,
-        hint: empty ? undefined : "Chỉ xóa được thư mục trống",
+        hint: empty ? undefined : t("Chỉ xóa được thư mục trống"),
         onSelect: () => setConfirmDelete(path),
       },
     ];
@@ -241,7 +254,7 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
     const open = node ? openSet.has(node.path.toLowerCase()) : false;
     const color = node ? folderColor(node.path) : "";
     if (node && renaming === node.path) {
-      return <NameInput depth={node.depth} color={color} initial={node.name} label="Tên mới" onSubmit={(name) => renameFolder(node.path, name)} onDone={() => setRenaming(null)} />;
+      return <NameInput depth={node.depth} color={color} initial={node.name} label={t("Tên mới")} onSubmit={(name) => renameFolder(node.path, name)} onDone={() => setRenaming(null)} />;
     }
     return (
       <>
@@ -294,8 +307,8 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
             <button
               class="tree-more"
               tabIndex={-1}
-              aria-label={`Thao tác với thư mục ${node.name}`}
-              title="Thao tác"
+              aria-label={t("Thao tác với thư mục {name}", { name: node.name })}
+              title={t("Thao tác")}
               onClick={(e) => {
                 e.stopPropagation();
                 const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -309,12 +322,8 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
         {node && confirmDelete === node.path && (
           <div class="tree-confirm" style={{ "--depth": node.depth }}>
             <InlineConfirm
-              message={
-                <>
-                  Xóa thư mục <b>{node.name}</b>? Thư mục trống sẽ bị xóa khỏi ổ đĩa.
-                </>
-              }
-              confirmLabel="Xóa"
+              message={<>{rich(t("Xóa thư mục <name/>? Thư mục trống sẽ bị xóa khỏi ổ đĩa."), { name: () => <b>{node.name}</b> })}</>}
+              confirmLabel={t("Xóa")}
               onConfirm={async () => {
                 await deleteFolder(node.path);
                 setConfirmDelete(null);
@@ -330,9 +339,9 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
           <NameInput
             depth={node.depth + 1}
             color={color}
-            label="Tên thư mục con"
+            label={t("Tên thư mục con")}
             onSubmit={(name) => createFolder(node.path, name)}
-            onDone={() => setCreating(null)}
+            onDone={closeCreating(creating)}
           />
         )}
       </>
@@ -352,15 +361,19 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
           ))}
         </div>
         {editable && info.folders.length === 0 && !creating && (
-          <p class="tree-hint">Tạo thư mục để xếp bài theo chủ đề. Thư mục tạo trong File Explorer cũng tự hiện ở đây.</p>
+          <p class="tree-hint">
+            {isRemote()
+              ? t("Tạo thư mục để xếp bài theo chủ đề. Thư mục tạo trong File Explorer trên máy tính cũng tự hiện ở đây.")
+              : t("Tạo thư mục để xếp bài theo chủ đề. Thư mục tạo trong File Explorer cũng tự hiện ở đây.")}
+          </p>
         )}
         {editable &&
           (creating && creating.parent === "" ? (
-            <NameInput depth={0} color={nextFolderColor()} label="Tên thư mục" onSubmit={(name) => createFolder("", name)} onDone={() => setCreating(null)} />
+            <NameInput depth={0} color={nextFolderColor()} label={t("Tên thư mục")} onSubmit={(name) => createFolder("", name)} onDone={closeCreating(creating)} />
           ) : (
             <button class="tree-new" onClick={() => setCreating({ parent: "" })}>
               <Icon name="folder-plus" size={17} />
-              Thư mục mới
+              {t("Thư mục mới")}
             </button>
           ))}
         {children}
@@ -370,11 +383,11 @@ export function FolderTree({ info, selected, onSelect, editable = false, label, 
         <Menu
           entries={menuEntries(menu.path)}
           at={{ x: menu.x, y: menu.y }}
-          label="Thao tác với thư mục"
+          label={t("Thao tác với thư mục")}
           onClose={() => {
             const key = `folder:${menu.path.toLowerCase()}`;
             setMenu(null);
-            focusRow(key);
+            focusRow(key, true);
           }}
         />
       )}

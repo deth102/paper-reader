@@ -100,21 +100,27 @@ export interface PaperIntent {
 }
 export const paperIntents = createStore<Record<string, PaperIntent>>({});
 
-/** Bài đang được Claude trả lời (để tab hiện dấu hiệu). */
+/** Bài đang được AI trả lời (để tab hiện dấu hiệu). */
 export const answering = createStore<ReadonlySet<string>>(new Set());
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+function saveWorkspace(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace.get()));
+  } catch {
+    // Hết chỗ lưu: bỏ qua, lần sau mở app về mặc định.
+  }
+}
 workspace.subscribe(() => {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace.get()));
-    } catch {
-      // Hết chỗ lưu: bỏ qua, lần sau mở app về mặc định.
-    }
-  }, 150);
+  saveTimer = setTimeout(saveWorkspace, 150);
   syncHash();
+});
+// Đóng hay tải lại trang ngay sau khi đổi tab: lưu luôn phần còn chờ, kẻo mở lại thấy tab cũ.
+addEventListener("pagehide", () => {
+  if (saveTimer) saveWorkspace();
 });
 
 function update(patch: Partial<Workspace> | ((w: Workspace) => Partial<Workspace>)): void {

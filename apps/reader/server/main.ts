@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setUiLanguage, t } from "../shared/i18n.ts";
 import { createApp } from "./app.ts";
 import { defaultDataDir } from "./storage.ts";
 
@@ -28,7 +29,7 @@ function openBrowser(target: string): void {
   try {
     spawn(command as string, commandArgs as string[], { detached: true, stdio: "ignore", windowsHide: true }).unref();
   } catch {
-    console.log(`Mở trình duyệt tại: ${target}`);
+    console.log(t("Mở trình duyệt tại: {target}", { target }));
   }
 }
 
@@ -48,28 +49,39 @@ const app = createApp({
   dataDir,
   webDir,
   port,
+  // Cổng "Dùng trên iPad" chỉ mở sau khi cổng chính mở được (nếu Paper Reader đang chạy sẵn thì thoát luôn).
+  autoStartRemote: false,
   ...(noExternal
     ? {
-        openFolder: (path: string) => console.log(`[mở thư mục] ${path}`),
-        revealFile: (path: string) => console.log(`[mở thư mục, chọn file] ${path}`),
+        openFolder: (path: string) => console.log(t("[mở thư mục] {path}", { path })),
+        revealFile: (path: string) => console.log(t("[mở thư mục, chọn file] {path}", { path })),
       }
     : {}),
 });
+// Dòng in ra màn hình theo ngôn ngữ giao diện trong Cài đặt.
+setUiLanguage((await app.settings()).uiLanguage);
 const server = createServer(app);
 server.on("error", async (error: NodeJS.ErrnoException) => {
   if (error.code === "EADDRINUSE" && (await alreadyRunning())) {
-    console.log(`Paper Reader đang chạy sẵn tại ${url}`);
+    console.log(t("Paper Reader đang chạy sẵn tại {url}", { url }));
     if (shouldOpen) openBrowser(url);
     process.exit(0);
   }
-  console.error(`Không khởi động được máy chủ ở cổng ${port}: ${error.message}`);
+  console.error(t("Không khởi động được máy chủ ở cổng {port}: {message}", { port, message: error.message }));
   process.exit(1);
 });
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Paper Reader đang chạy tại ${url}`);
-  console.log(`Dữ liệu (chú thích, lịch sử chat): ${dataDir}`);
-  void app.library.ready.then(() => console.log(`Thư viện: ${app.library.root}`));
-  console.log("Nhấn Ctrl+C để tắt.");
+  console.log(t("Paper Reader đang chạy tại {url}", { url }));
+  console.log(t("Dữ liệu (chú thích, lịch sử chat): {dataDir}", { dataDir }));
+  void app.library.ready.then(() => console.log(t("Thư viện: {root}", { root: app.library.root })));
+  void app.remote.start().then(async () => {
+    const info = await app.remote.info();
+    if (info.enabled) {
+      const where = info.listening ? (info.urls[0]?.url ?? t("cổng {port}", { port: info.port })) : (info.error ?? t("chưa mở được cổng"));
+      console.log(t("Dùng trên iPad: {where}", { where }));
+    }
+  });
+  console.log(t("Nhấn Ctrl+C để tắt."));
   if (shouldOpen) openBrowser(url);
 });
 

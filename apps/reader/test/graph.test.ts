@@ -328,7 +328,7 @@ describe("GraphService với Claude Code giả lập", () => {
     settings = new SettingsStore(dataDir);
     ({ library } = await tempLibrary(dataDir, settings));
     chat = new ChatService({ dataDir, library, settings, locateClaude: () => findClaude() });
-    graphs = new GraphService({ library, settings, chat, locateClaude: () => findClaude() });
+    graphs = new GraphService({ library, settings, chat });
     graphs.onChange((id) => changes.push(id));
     paperId = (await library.addUpload(await readFile(FIXTURE_PDF), "Toy - 2026 - Sparse Gated Widgets.pdf", "")).id;
   });
@@ -487,7 +487,7 @@ describe("Tự dựng đồ thị nhỏ sau câu trả lời", () => {
     settings = new SettingsStore(dataDir);
     ({ library } = await tempLibrary(dataDir, settings));
     chat = new ChatService({ dataDir, library, settings, locateClaude: () => findClaude() });
-    graphs = new GraphService({ library, settings, chat, locateClaude: () => findClaude() });
+    graphs = new GraphService({ library, settings, chat });
   });
   beforeEach(async () => {
     await rm(process.env.FAKE_CLAUDE_LOG!, { force: true });

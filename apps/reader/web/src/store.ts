@@ -31,7 +31,7 @@ export function createStore<T>(initial: T): Store<T> {
 /** Hook: render lại component mỗi khi store (hoặc đối tượng có subscribe) thay đổi. */
 export function useSubscribe(source: { subscribe(listener: () => void): () => void } | null | undefined): void {
   const [, setTick] = useState(0);
-  useEffect(() => (source ? source.subscribe(() => setTick((t) => t + 1)) : undefined), [source]);
+  useEffect(() => (source ? source.subscribe(() => setTick((n) => n + 1)) : undefined), [source]);
 }
 
 export function useStore<T>(store: Store<T>): T {
@@ -39,7 +39,7 @@ export function useStore<T>(store: Store<T>): T {
   return store.get();
 }
 
-/** Trạng thái chung: Claude Code tìm thấy chưa, đăng nhập gì, hạn mức... */
+/** Trạng thái chung: Claude Code và Codex tìm thấy chưa, đăng nhập gì, hạn mức... */
 export const appStatus = createStore<AppStatus | null>(null);
 
 export async function refreshStatus(refresh = false): Promise<void> {
@@ -48,6 +48,18 @@ export async function refreshStatus(refresh = false): Promise<void> {
   } catch {
     // Máy chủ chưa sẵn sàng; giữ trạng thái cũ.
   }
+}
+
+/**
+ * Đang mở từ iPad (qua cổng "Dùng trên iPad"): ẩn những việc chỉ làm được ngay trên máy tính
+ * (mở File Explorer, chọn thư mục thư viện, đổi đường dẫn chương trình).
+ */
+export function isRemote(): boolean {
+  return appStatus.get()?.remote === true;
+}
+
+export function useRemote(): boolean {
+  return useStore(appStatus)?.remote === true;
 }
 
 export function updateRateLimit(rateLimit: RateLimitInfo): void {

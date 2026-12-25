@@ -1,8 +1,9 @@
 /*
  * Danh sách chú thích của một bài báo: thêm/sửa/xóa, tự lưu về máy chủ.
  */
+import { t } from "../../../shared/i18n.ts";
 import type { Annotation, AnnotationColor, AnnotationDigest, HighlightAnnotation, Rect } from "../../../shared/types.ts";
-import { ANNOTATION_TYPE_LABELS, COLORS } from "../../../shared/types.ts";
+import { ANNOTATION_TYPE_LABELS, COLORS, HIGHLIGHT_LABELS } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { debounce, uid } from "../util.ts";
 import { topOf } from "../../../shared/notes.ts";
@@ -129,6 +130,11 @@ export class AnnotationStore {
     return removed;
   }
 
+  /** Còn lần xóa để hoàn tác (nút hoàn tác trên iPad, nơi không có Ctrl+Z). */
+  get canUndoDelete(): boolean {
+    return this.#deleted.length > 0;
+  }
+
   /** Khôi phục lần xóa gần nhất (gọi nhiều lần để lùi tiếp). */
   undoDelete(): boolean {
     const batch = this.#deleted.pop();
@@ -166,7 +172,7 @@ export function leftOf(a: Annotation): number {
 }
 
 export function describeAnnotation(a: Annotation): string {
-  return a.type === "highlight" ? `${ANNOTATION_TYPE_LABELS[a.type]} ${COLORS[a.color].label.toLowerCase()}` : ANNOTATION_TYPE_LABELS[a.type];
+  return a.type === "highlight" ? t(HIGHLIGHT_LABELS[a.color] ?? ANNOTATION_TYPE_LABELS.highlight) : t(ANNOTATION_TYPE_LABELS[a.type]);
 }
 
 /** Rút gọn chú thích để gửi cho trợ lý AI (bỏ nét vẽ tay vì không có chữ). */
@@ -177,6 +183,7 @@ export function digestAnnotations(items: Annotation[]): AnnotationDigest[] {
       {
         page: a.page,
         type: a.type,
+        // Tên màu tiếng Việt (gửi cho AI), không dịch.
         color: COLORS[a.color].label,
         text: a.type === "highlight" ? a.text : a.type === "textbox" ? a.text : undefined,
         note: a.note || undefined,

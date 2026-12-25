@@ -295,8 +295,8 @@ describe("Hỏi các bài đã đọc với Claude Code giả lập", () => {
     settings = new SettingsStore(dataDir);
     ({ library } = await tempLibrary(dataDir, settings));
     chat = new ChatService({ dataDir, library, settings, locateClaude: () => findClaude() });
-    graphs = new GraphService({ library, settings, chat, locateClaude: () => findClaude() });
-    service = new LibraryChatService({ dataDir, settings, graphs, chat, locateClaude: () => findClaude() });
+    graphs = new GraphService({ library, settings, chat });
+    service = new LibraryChatService({ dataDir, settings, graphs, chat });
     paperA = (await library.addUpload(await pdfVariant("a"), "Toy - 2026 - Sparse Gated Widgets.pdf", "")).id;
     paperB = (await library.addUpload(await pdfVariant("b"), "Other - 2025 - Unrelated Paper.pdf", "")).id;
   });

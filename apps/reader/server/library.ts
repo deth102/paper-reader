@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 import { type FSWatcher, watch } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { t } from "../shared/i18n.ts";
 import { type LibraryInfo, type PaperRecord, TITLE_PRIORITY, type TitleSource } from "../shared/types.ts";
 import { RequestError } from "./errors.ts";
 import {
@@ -96,17 +97,22 @@ async function isDirectory(path: string): Promise<boolean> {
 }
 
 /** Lỗi file đang bị ứng dụng khác giữ → thông báo dễ hiểu. */
-function busyError(error: unknown, what: "file" | "thư mục"): Error {
+function busyError(error: unknown, what: "file" | "folder"): Error {
   const code = errnoCode(error);
   if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
     return new RequestError(
       what === "file"
-        ? "File đang được mở trong ứng dụng khác (ví dụ Foxit, Acrobat). Hãy đóng file rồi thử lại."
-        : "Có file trong thư mục đang được mở ở ứng dụng khác. Hãy đóng file rồi thử lại.",
+        ? t("File đang được mở trong ứng dụng khác (ví dụ Foxit, Acrobat). Hãy đóng file rồi thử lại.")
+        : t("Có file trong thư mục đang được mở ở ứng dụng khác. Hãy đóng file rồi thử lại."),
       409,
     );
   }
-  if (code === "ENOENT") return new RequestError(`Không tìm thấy ${what} (có thể vừa bị đổi tên hoặc xóa).`, 404);
+  if (code === "ENOENT") {
+    return new RequestError(
+      what === "file" ? t("Không tìm thấy file (có thể vừa bị đổi tên hoặc xóa).") : t("Không tìm thấy thư mục (có thể vừa bị đổi tên hoặc xóa)."),
+      404,
+    );
+  }
   return error as Error;
 }
 
@@ -125,7 +131,7 @@ async function renameUserFolder(from: string, to: string): Promise<void> {
         await new Promise((done) => setTimeout(done, 100 * (attempt + 1)));
         continue;
       }
-      throw busyError(error, "thư mục");
+      throw busyError(error, "folder");
     }
   }
 }
@@ -236,7 +242,7 @@ export class Library {
   // ---------- Đường dẫn dữ liệu của bài ----------
 
   paperDir(id: string): string {
-    if (!isValidPaperId(id)) throw new Error(`Mã bài báo không hợp lệ: ${id}`);
+    if (!isValidPaperId(id)) throw new Error(t("Mã bài báo không hợp lệ: {id}", { id }));
     return join(this.papersDir, id);
   }
 
@@ -640,14 +646,14 @@ export class Library {
   async setup(dir?: string): Promise<LibraryInfo> {
     await this.ready;
     const raw = dir ?? this.#root;
-    if (!isAbsolute(raw)) throw new RequestError("Đường dẫn thư mục phải là đường dẫn đầy đủ (ví dụ D:\\Bài báo).");
+    if (!isAbsolute(raw)) throw new RequestError(t("Đường dẫn thư mục phải là đường dẫn đầy đủ (ví dụ D:\\Bài báo)."));
     const target = resolve(raw);
     try {
       await mkdir(target, { recursive: true });
     } catch {
-      throw new RequestError("Không tạo được thư mục thư viện ở đó (kiểm tra quyền ghi).", 400);
+      throw new RequestError(t("Không tạo được thư mục thư viện ở đó (kiểm tra quyền ghi)."), 400);
     }
-    if (!(await isDirectory(target))) throw new RequestError("Đường dẫn đó không phải thư mục.", 400);
+    if (!(await isDirectory(target))) throw new RequestError(t("Đường dẫn đó không phải thư mục."), 400);
     await this.#deps.settings.update({ libraryDir: target });
     await this.reload();
     return this.info();
@@ -665,7 +671,7 @@ export class Library {
   }
 
   #requireRoot(): string {
-    if (!this.#rootExists) throw new RequestError("Chưa có thư mục thư viện. Hãy tạo thư viện trước.", 409);
+    if (!this.#rootExists) throw new RequestError(t("Chưa có thư mục thư viện. Hãy tạo thư viện trước."), 409);
     return this.#root;
   }
 
@@ -679,11 +685,11 @@ export class Library {
       const root = this.#requireRoot();
       const base = await resolveInside(root, parent);
       const clean = validateFolderName(name);
-      if (parseRel(base.rel).length + 1 > MAX_FOLDER_DEPTH) throw new RequestError(`Thư mục lồng nhau quá sâu (tối đa ${MAX_FOLDER_DEPTH} cấp).`);
+      if (parseRel(base.rel).length + 1 > MAX_FOLDER_DEPTH) throw new RequestError(t("Thư mục lồng nhau quá sâu (tối đa {max} cấp).", { max: MAX_FOLDER_DEPTH }));
       try {
         await mkdir(join(base.abs, clean));
       } catch (error) {
-        if (errnoCode(error) === "EEXIST") throw new RequestError("Đã có thư mục tên này.", 409);
+        if (errnoCode(error) === "EEXIST") throw new RequestError(t("Đã có thư mục tên này."), 409);
         throw error;
       }
       await this.#scan();
@@ -695,7 +701,7 @@ export class Library {
     await this.ready;
     const root = this.#requireRoot();
     const dir = await resolveInside(root, rel);
-    if (!dir.rel) throw new RequestError("Muốn đổi thư mục thư viện, hãy vào Cài đặt.");
+    if (!dir.rel) throw new RequestError(t("Muốn đổi thư mục thư viện, hãy vào Cài đặt."));
     const clean = validateFolderName(name);
     const parentRel = dir.rel.split("/").slice(0, -1).join("/");
     const result = parentRel ? `${parentRel}/${clean}` : clean;
@@ -706,7 +712,7 @@ export class Library {
     return this.#exclusive(async () => {
       // Chỉ đổi hoa/thường (Windows coi là cùng tên) thì không cần kiểm tra trùng.
       if (pathKey(target) !== pathKey(dir.abs) && (await lstat(target).then(() => true, () => false))) {
-        throw new RequestError("Đã có thư mục tên này.", 409);
+        throw new RequestError(t("Đã có thư mục tên này."), 409);
       }
       await renameUserFolder(dir.abs, target);
       const writes: Promise<void>[] = [];
@@ -727,17 +733,17 @@ export class Library {
     await this.#exclusive(async () => {
       const root = this.#requireRoot();
       const dir = await resolveInside(root, rel);
-      if (!dir.rel) throw new RequestError("Không xóa thư mục thư viện ở đây.");
+      if (!dir.rel) throw new RequestError(t("Không xóa thư mục thư viện ở đây."));
       const papers = this.#papersUnder(dir.abs).filter((p) => !p.missing).length;
-      if (papers) throw new RequestError(`Thư mục còn ${papers} bài. Hãy chuyển hoặc xóa các bài trước.`, 409);
+      if (papers) throw new RequestError(t("Thư mục còn {n} bài. Hãy chuyển hoặc xóa các bài trước.", { n: papers }), 409);
       const { count, sample } = await countFiles(dir.abs);
       if (count) {
-        throw new RequestError(`Thư mục còn ${count} file khác (ví dụ "${sample}"). Paper Reader chỉ xóa thư mục trống; bạn có thể tự xóa trong File Explorer.`, 409);
+        throw new RequestError(t("Thư mục còn {n} file khác (ví dụ \"{sample}\"). Paper Reader chỉ xóa thư mục trống; bạn có thể tự xóa trong File Explorer.", { n: count, sample: sample ?? "" }), 409);
       }
       try {
         await rm(dir.abs, { recursive: true });
       } catch (error) {
-        throw busyError(error, "thư mục");
+        throw busyError(error, "folder");
       }
       await this.#scan();
     });
@@ -785,7 +791,7 @@ export class Library {
 
   /** Lưu PDF kéo thả vào thư mục. */
   async addUpload(bytes: Uint8Array, fileName: string, folder: unknown): Promise<PaperRecord> {
-    if (!looksLikePdf(bytes)) throw new RequestError("File tải lên không phải PDF.");
+    if (!looksLikePdf(bytes)) throw new RequestError(t("File tải lên không phải PDF."));
     await this.ready;
     return this.#exclusive(async () => {
       const root = this.#requireRoot();
@@ -805,7 +811,7 @@ export class Library {
   /** Chuyển bài sang thư mục khác (file trên đĩa được chuyển theo, trùng tên thì thêm " (2)"). */
   async move(id: string, folder: unknown): Promise<PaperRecord> {
     const paper = await this.get(id);
-    if (!paper || paper.missing) throw new RequestError("Không tìm thấy file của bài này.", 404);
+    if (!paper || paper.missing) throw new RequestError(t("Không tìm thấy file của bài này."), 404);
     await this.#deps.settleFile?.(id);
     return this.#exclusive(async () => {
       const root = this.#requireRoot();
@@ -831,7 +837,7 @@ export class Library {
    */
   async trash(id: string): Promise<void> {
     const paper = await this.get(id);
-    if (!paper) throw new RequestError("Không tìm thấy bài báo.", 404);
+    if (!paper) throw new RequestError(t("Không tìm thấy bài báo."), 404);
     await this.#deps.settleFile?.(id);
     await this.#exclusive(async () => {
       const present = await stat(paper.path).then((s) => s.isFile(), () => false);

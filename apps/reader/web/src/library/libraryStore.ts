@@ -2,6 +2,7 @@
  * Thư viện dùng chung cho mọi màn hình: danh sách thư mục, bài báo, màu của từng thư mục.
  * Tải lại khi máy chủ báo thư viện đổi (qua /api/events) và sau mỗi thao tác của bạn.
  */
+import { t } from "../../../shared/i18n.ts";
 import { inScope, type LibraryInfo, type LibraryScope, type PaperRecord } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { createStore } from "../store.ts";
@@ -97,8 +98,8 @@ export function folderName(path: string): string {
 
 /** Tên phạm vi để hiển thị. */
 export function scopeLabel(scope: LibraryScope): string {
-  if (scope.kind === "all") return "Tất cả bài";
-  if (scope.kind === "unfiled") return "Chưa xếp thư mục";
+  if (scope.kind === "all") return t("Tất cả bài");
+  if (scope.kind === "unfiled") return t("Chưa xếp thư mục");
   return folderName(scope.path);
 }
 
@@ -116,12 +117,12 @@ export function folderAbsPath(info: LibraryInfo, folder: string): string {
 
 /** Bảng màu cờ thư mục (hướng thiết kế "Bút dạ quang"). */
 export const FOLDER_PALETTE = [
-  { value: "#ffd23f", label: "Vàng chanh" },
-  { value: "#ff8a3d", label: "Cam" },
-  { value: "#ff5d8f", label: "Hồng" },
-  { value: "#5cc46a", label: "Xanh lá" },
-  { value: "#1fb3cc", label: "Xanh ngọc" },
-  { value: "#8a78f5", label: "Tím" },
+  { value: "#ffd23f", label: t("Vàng chanh") },
+  { value: "#ff8a3d", label: t("Cam") },
+  { value: "#ff5d8f", label: t("Hồng") },
+  { value: "#5cc46a", label: t("Xanh lá") },
+  { value: "#1fb3cc", label: t("Xanh ngọc") },
+  { value: "#8a78f5", label: t("Tím") },
 ] as const;
 
 /** Màu của bài chưa xếp thư mục. */

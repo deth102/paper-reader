@@ -1,6 +1,6 @@
 /*
  * Đoán tên bài từ trang đầu PDF: dòng chữ lớn nhất ở nửa trên trang (bỏ qua tên tạp chí, số tập...).
- * Chỉ dùng khi tên bài còn lấy từ tên file; tên Claude đọc được hay tên bạn tự đặt luôn được ưu tiên hơn.
+ * Chỉ dùng khi tên bài còn lấy từ tên file; tên AI đọc được hay tên bạn tự đặt luôn được ưu tiên hơn.
  */
 import type { PDFDocumentProxy } from "pdfjs-dist";
 

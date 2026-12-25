@@ -2,21 +2,44 @@
  * Kiểu dữ liệu dùng chung giữa máy chủ (server/) và giao diện (web/).
  * Chỉ chứa type và hằng số thuần, không import gì của Node hay DOM.
  */
+import { msg, type UiLanguage } from "./i18n.ts";
+
+export type { UiLanguage };
 
 // ---------- Chú thích (annotation) ----------
 
 export type AnnotationColor = "yellow" | "red" | "green" | "blue" | "purple" | "orange";
 
 export const COLORS: Record<AnnotationColor, { label: string; hex: string }> = {
-  yellow: { label: "Vàng", hex: "#ffd400" },
-  red: { label: "Đỏ", hex: "#ff6666" },
-  green: { label: "Xanh lá", hex: "#5fb236" },
-  blue: { label: "Xanh dương", hex: "#2ea8e5" },
-  purple: { label: "Tím", hex: "#a28ae5" },
-  orange: { label: "Cam", hex: "#f19837" },
+  yellow: { label: msg("Vàng"), hex: "#ffd400" },
+  red: { label: msg("Đỏ"), hex: "#ff6666" },
+  green: { label: msg("Xanh lá"), hex: "#5fb236" },
+  blue: { label: msg("Xanh dương"), hex: "#2ea8e5" },
+  purple: { label: msg("Tím"), hex: "#a28ae5" },
+  orange: { label: msg("Cam"), hex: "#f19837" },
 };
 
 export const COLOR_ORDER: AnnotationColor[] = ["yellow", "red", "green", "blue", "purple", "orange"];
+
+/** Tên chú thích bôi màu theo màu, trọn câu để dịch (tiếng Anh đặt màu trước: "Yellow highlight"). */
+export const HIGHLIGHT_LABELS: Record<AnnotationColor, string> = {
+  yellow: msg("Bôi màu vàng"),
+  red: msg("Bôi màu đỏ"),
+  green: msg("Bôi màu xanh lá"),
+  blue: msg("Bôi màu xanh dương"),
+  purple: msg("Bôi màu tím"),
+  orange: msg("Bôi màu cam"),
+};
+
+/** Mô tả nét vẽ tay theo màu ({n} là số nét). */
+export const INK_LABELS: Record<AnnotationColor, string> = {
+  yellow: msg("{n} nét, màu vàng"),
+  red: msg("{n} nét, màu đỏ"),
+  green: msg("{n} nét, màu xanh lá"),
+  blue: msg("{n} nét, màu xanh dương"),
+  purple: msg("{n} nét, màu tím"),
+  orange: msg("{n} nét, màu cam"),
+};
 
 /**
  * Hình chữ nhật theo tọa độ chuẩn hóa trên trang đang hiển thị:
@@ -80,10 +103,10 @@ export type Annotation = HighlightAnnotation | NoteAnnotation | TextBoxAnnotatio
 export type AnnotationType = Annotation["type"];
 
 export const ANNOTATION_TYPE_LABELS: Record<AnnotationType, string> = {
-  highlight: "Bôi màu",
-  note: "Ghi chú",
-  textbox: "Ô chữ",
-  ink: "Vẽ tay",
+  highlight: msg("Bôi màu"),
+  note: msg("Ghi chú"),
+  textbox: msg("Ô chữ"),
+  ink: msg("Vẽ tay"),
 };
 
 export interface AnnotationsFile {
@@ -184,7 +207,9 @@ export function inScope(folder: string, scope: LibraryScope): boolean {
 export type ServerEvent =
   | { type: "library"; rev: number }
   | { type: "graph"; paperId: string }
-  | { type: "settings" };
+  | { type: "settings" }
+  /** Trạng thái "Dùng trên iPad" đổi (ghép nối, thu hồi, bật/tắt): chỉ trang Cài đặt trên máy tính cần. */
+  | { type: "remote" };
 
 // ---------- Trợ lý AI ----------
 
@@ -211,6 +236,7 @@ export interface AnswerBlock {
 
 export type ErrorKind =
   | "claude-missing"
+  | "codex-missing"
   | "auth"
   | "limit"
   | "pdf"
@@ -271,6 +297,8 @@ export function formatMegabytes(bytes: number): string {
 export interface ChatState {
   version: 1;
   sessionId?: string;
+  /** Phiên thuộc chương trình nào (không có: Claude, như các bản trước). */
+  provider?: Provider;
   docMode?: DocMode;
   turns: ChatTurn[];
 }
@@ -285,7 +313,7 @@ export interface TurnRequest {
   textPages?: string[];
   /** Kèm ảnh chụp các trang (giao diện đã gửi ảnh lên trước); chỉ dùng cùng textPages. */
   pageImages?: boolean;
-  /** Model cho lượt này (chọn nhanh ở khung hỏi). Rỗng = model mặc định của Claude Code. */
+  /** Model cho lượt này (chọn nhanh ở khung hỏi). Rỗng = model mặc định của Claude Code; "codex:…" = Codex. */
   model?: string;
 }
 
@@ -307,7 +335,7 @@ export type StreamEvent<T extends ChatTurn = ChatTurn> =
   | { type: "status"; status: "starting" | "reading" | "thinking" | "writing" }
   | { type: "update"; answer: AnswerBlock[] }
   | { type: "rate-limit"; rateLimit: RateLimitInfo }
-  | { type: "done"; turn: T; sessionId?: string };
+  | { type: "done"; turn: T; sessionId?: string; provider?: Provider };
 
 // ---------- Hỏi các bài đã đọc (theo thư mục hoặc cả thư viện) ----------
 
@@ -333,6 +361,8 @@ export interface LibraryChatState {
   /** Khóa phạm vi của cuộc trò chuyện ("all", "unfiled" hoặc "folder:<đường dẫn>"). Chỉ máy chủ dùng. */
   scope?: string;
   sessionId?: string;
+  /** Phiên thuộc chương trình nào (không có: Claude). */
+  provider?: Provider;
   /** Các đoạn ghi chú đã gửi trong phiên hiện tại (theo bài), để không gửi lại. Chỉ máy chủ dùng. */
   sent?: Record<string, string[]>;
   turns: LibraryTurn[];
@@ -364,12 +394,14 @@ export interface LibraryContextPreview {
 // ---------- Cài đặt và trạng thái ----------
 
 export interface Settings {
-  /** Rỗng = dùng model mặc định của Claude Code. */
+  /** Rỗng = dùng model mặc định của Claude Code; "codex:…" = model của Codex. */
   model: string;
   effort: Effort;
   language: ReplyLanguage;
   /** Đường dẫn tự chọn tới chương trình claude (để trống = tự tìm). */
   claudePath: string;
+  /** Đường dẫn tự chọn tới chương trình codex (để trống = tự tìm). */
+  codexPath: string;
   /** Độ dài bản tóm tắt. */
   summaryDetail: SummaryDetail;
   /** Ghi chú thích vào chính file PDF để Foxit, Acrobat, Edge... cũng xem được. */
@@ -380,6 +412,38 @@ export interface Settings {
   autoGraph: boolean;
   /** Model dựng đồ thị (rỗng = model mặc định ở trên). */
   graphModel: string;
+  /** Ngôn ngữ giao diện (nút, menu, thông báo). Ngôn ngữ trả lời của AI là `language`, chỉnh riêng. */
+  uiLanguage: UiLanguage;
+  theme: Theme;
+  /** Màu nhấn ("bút dạ quang"): cột icon, dòng đang chọn, chip trích dẫn. Không đổi màu bôi chú thích. */
+  accent: Accent;
+  /** Trang PDF theo theme: làm tối trang (theme Tối) hay ngả màu giấy ngà (theme Giấy ngà). Chỉ đổi cách hiển thị. */
+  pdfPageTone: boolean;
+}
+
+// ---------- Giao diện: theme và màu nhấn ----------
+
+export type Theme = "light" | "dark" | "sepia" | "contrast";
+export const THEMES: readonly Theme[] = ["light", "dark", "sepia", "contrast"];
+
+/**
+ * Màu thanh trạng thái (iPad) và nền cửa sổ trước khi trang kịp vẽ: bằng `--tabs-bg` của từng theme trong styles.css.
+ * Đoạn script ở <head> của web/index.html chép lại bảng này; test/themes.test.ts kiểm tra cả hai khớp với styles.css.
+ */
+export const THEME_COLOR: Record<Theme, string> = {
+  light: "#f6f5f1",
+  dark: "#23221f",
+  sepia: "#f3ebd9",
+  contrast: "#f1f1f1",
+};
+
+export type Accent = "yellow" | "pink" | "green" | "blue" | "orange" | "purple";
+export const ACCENTS: readonly Accent[] = ["yellow", "pink", "green", "blue", "orange", "purple"];
+
+/** Theme có tùy chọn trang PDF đổi theo (làm tối, ngả màu giấy ngà). */
+export function pageToneOf(theme: Theme, enabled: boolean): "dark" | "sepia" | null {
+  if (!enabled) return null;
+  return theme === "dark" ? "dark" : theme === "sepia" ? "sepia" : null;
 }
 
 /** Model mặc định để dựng đồ thị: Haiku đọc cả bài rất rẻ. */
@@ -396,18 +460,61 @@ export interface ModelOption {
 }
 
 export const MODEL_OPTIONS: ModelOption[] = [
-  { value: "claude-haiku-5-5", label: "Claude Haiku 5.5 (nhanh, tiết kiệm)", short: "Haiku 5.5 · câu dễ", hint: "Câu dễ: tra thuật ngữ, dịch, hỏi nhanh. Tốn ít hạn mức nhất." },
-  { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (cân bằng)", short: "Sonnet 5.5 · cân bằng", hint: "Phần lớn câu hỏi và bản tóm tắt." },
-  { value: "claude-opus-5-5", label: "Claude Opus 5.5 (tốt nhất, tốn hạn mức nhất)", short: "Opus 5.5 · câu khó", hint: "Câu khó, phân tích sâu, công thức phức tạp. Tốn hạn mức nhất." },
-  { value: "", label: "Mặc định của Claude Code", short: "Mặc định", hint: "Model mặc định của Claude Code." },
+  { value: "claude-haiku-5-5", label: msg("Claude Haiku 5.5 (nhanh, tiết kiệm)"), short: msg("Haiku 5.5 · câu dễ"), hint: msg("Câu dễ: tra thuật ngữ, dịch, hỏi nhanh. Tốn ít hạn mức nhất.") },
+  { value: "claude-sonnet-5-5", label: msg("Claude Sonnet 5.5 (cân bằng)"), short: msg("Sonnet 5.5 · cân bằng"), hint: msg("Phần lớn câu hỏi và bản tóm tắt.") },
+  { value: "claude-opus-5-5", label: msg("Claude Opus 5.5 (tốt nhất, tốn hạn mức nhất)"), short: msg("Opus 5.5 · câu khó"), hint: msg("Câu khó, phân tích sâu, công thức phức tạp. Tốn hạn mức nhất.") },
+  { value: "", label: msg("Mặc định của Claude Code"), short: msg("Mặc định"), hint: msg("Model mặc định của Claude Code.") },
 ];
 
 /** Tên model hoặc alias hợp lệ cho `claude --model` (không chứa khoảng trắng hay ký tự lạ). */
 export const MODEL_RE = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/i;
 
-/** Tên model ngắn để hiển thị, ví dụ "claude-sonnet-5-5" → "Sonnet 5.5", "claude-opus-4-1-20250805[1m]" → "Opus 4.1". */
+// ---------- Chương trình AI: Claude Code hoặc Codex ----------
+
+/** Chương trình trả lời: Claude Code (gói Claude) hoặc Codex (gói ChatGPT). */
+export type Provider = "claude" | "codex";
+
+/** Model của Codex được ghi kèm tiền tố này, ví dụ "codex:gpt-6-luna"; riêng "codex:" là model mặc định của Codex. */
+export const CODEX_PREFIX = "codex:";
+
+const CODEX_MODEL_RE = /^codex:([a-z0-9][a-z0-9._-]{0,63})?$/i;
+
+export function providerOf(model: string | undefined): Provider {
+  return model?.toLowerCase().startsWith(CODEX_PREFIX) ? "codex" : "claude";
+}
+
+/** Tên model truyền cho Codex (bỏ tiền tố); rỗng = model mặc định của Codex. */
+export function codexSlug(model: string): string {
+  return providerOf(model) === "codex" ? model.slice(CODEX_PREFIX.length) : "";
+}
+
+/** Giá trị model hợp lệ: rỗng, tên model Claude, hoặc "codex:<tên>". */
+export function isValidModel(value: unknown): value is string {
+  return typeof value === "string" && (value === "" || MODEL_RE.test(value) || CODEX_MODEL_RE.test(value));
+}
+
+/** Chương trình thật sự trả lời: model mặc định ("") dùng Codex khi máy không có Claude Code mà có Codex. */
+export function effectiveProvider(model: string, available?: { claude?: boolean; codex?: boolean }): Provider {
+  const provider = providerOf(model);
+  if (provider === "claude" && model === "" && available && !available.claude && available.codex) return "codex";
+  return provider;
+}
+
+export function providerName(provider: Provider): string {
+  return provider === "codex" ? "Codex" : "Claude";
+}
+
+/** Tên model ngắn để hiển thị, ví dụ "claude-sonnet-5-5" → "Sonnet 5.5", "claude-opus-4-1-20250805[1m]" → "Opus 4.1", "codex:gpt-6-luna" → "GPT-6-Luna". */
 export function shortModelName(model?: string): string {
   if (!model) return "";
+  if (providerOf(model) === "codex") {
+    const slug = codexSlug(model);
+    if (!slug) return "Codex";
+    return slug
+      .split("-")
+      .map((part) => (/^gpt$/i.test(part) ? "GPT" : part.charAt(0).toUpperCase() + part.slice(1)))
+      .join("-");
+  }
   const name = model
     .replace(/^claude-/, "")
     .replace(/\[.*\]$/, "")
@@ -438,6 +545,8 @@ export interface AppStatus {
     authMethod?: string;
     subscriptionType?: string;
   };
+  /** Codex (gói ChatGPT); không có ở các bản máy chủ cũ. */
+  codex?: CodexStatus;
   rateLimit?: RateLimitInfo;
   settings: Settings;
   dataDir: string;
@@ -445,4 +554,80 @@ export interface AppStatus {
   filePicker?: boolean;
   /** Máy chủ mở được hộp thoại chọn thư mục. */
   folderPicker?: boolean;
+  /** Đang mở từ máy khác (iPad) qua cổng "Dùng trên iPad": ẩn các việc chỉ làm được trên máy tính. */
+  remote?: boolean;
+}
+
+// ---------- Dùng trên iPad ----------
+
+/** Cách cổng cho iPad nhận kết nối: chỉ qua Tailscale (mặc định) hoặc mọi mạng của máy. */
+export type RemoteNetwork = "tailscale" | "lan";
+
+/** Một máy đã ghép nối (iPad, điện thoại...). */
+export interface RemoteDevice {
+  id: string;
+  /** Tên đoán từ trình duyệt, ví dụ "iPad · Safari". */
+  name: string;
+  createdAt: string;
+  lastSeen: string;
+}
+
+/** Một địa chỉ để mở trên iPad. */
+export interface RemoteAddress {
+  url: string;
+  /** tailscale: địa chỉ 100.x của Tailscale; tailscale-name: tên máy trong Tailscale; lan: mạng LAN; test: chạy thử tự động. */
+  kind: "tailscale" | "tailscale-name" | "lan" | "test";
+}
+
+export interface TailscaleInfo {
+  /** Có chương trình hoặc card mạng Tailscale trên máy. */
+  installed: boolean;
+  /** Trạng thái Tailscale tự báo: "Running", "Stopped", "NeedsLogin"... */
+  state?: string;
+  /** Địa chỉ IPv4 của máy trong Tailscale (100.64.0.0/10). */
+  ip?: string;
+  /** Tên máy trong Tailscale (MagicDNS), ví dụ "may-tinh.tail1234.ts.net". */
+  name?: string;
+}
+
+/** Trạng thái "Dùng trên iPad" cho trang Cài đặt trên máy tính. */
+export interface RemoteInfo {
+  enabled: boolean;
+  network: RemoteNetwork;
+  port: number;
+  /** Cổng cho iPad đang mở. */
+  listening: boolean;
+  /** Lý do chưa mở được cổng (chưa có Tailscale, cổng bận...). */
+  error?: string;
+  tailscale: TailscaleInfo;
+  urls: RemoteAddress[];
+  /** Mã ghép nối 6 số (chỉ có khi đang bật). */
+  code?: string;
+  codeExpiresAt?: string;
+  /** Nhập sai quá nhiều lần: tạm khóa ghép nối tới lúc này. */
+  lockedUntil?: string;
+  devices: RemoteDevice[];
+}
+
+/** Một model của Codex trong ô chọn model (lấy từ danh sách model của Codex trên máy). */
+export interface CodexModelOption {
+  /** Giá trị lưu trong cài đặt, ví dụ "codex:gpt-6-luna". */
+  value: string;
+  /** Tên hiển thị, ví dụ "GPT-6-Luna". */
+  label: string;
+  /** Mô tả của OpenAI (tiếng Anh). */
+  hint: string;
+}
+
+export interface CodexStatus {
+  found: boolean;
+  path?: string;
+  source?: string;
+  version?: string;
+  auth?: {
+    loggedIn: boolean;
+    /** chatgpt: trừ vào hạn mức gói ChatGPT; api-key: bị tính tiền theo API. */
+    method?: "chatgpt" | "api-key" | "other";
+  };
+  models: CodexModelOption[];
 }

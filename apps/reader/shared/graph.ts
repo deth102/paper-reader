@@ -4,21 +4,23 @@
  * Các bài dùng chung khái niệm hoặc cùng chủ đề nối lại thành đồ thị của cả thư viện.
  * Chỉ chứa type và hàm thuần: dùng chung cho máy chủ, giao diện và test.
  */
+import { msg, t } from "./i18n.ts";
+import type { Provider } from "./types.ts";
 
 export const CONCEPT_KINDS = ["problem", "method", "model", "dataset", "metric", "result", "task", "domain", "tool", "concept"] as const;
 export type ConceptKind = (typeof CONCEPT_KINDS)[number];
 
 export const CONCEPT_KIND_LABELS: Record<ConceptKind, string> = {
-  problem: "Vấn đề",
-  method: "Phương pháp",
-  model: "Mô hình",
-  dataset: "Dữ liệu",
-  metric: "Thước đo",
-  result: "Kết quả",
-  task: "Bài toán",
-  domain: "Lĩnh vực",
-  tool: "Công cụ",
-  concept: "Khái niệm",
+  problem: msg("Vấn đề"),
+  method: msg("Phương pháp"),
+  model: msg("Mô hình"),
+  dataset: msg("Dữ liệu"),
+  metric: msg("Thước đo"),
+  result: msg("Kết quả"),
+  task: msg("Bài toán"),
+  domain: msg("Lĩnh vực"),
+  tool: msg("Công cụ"),
+  concept: msg("Khái niệm"),
 };
 
 export const RELATIONS = [
@@ -38,18 +40,18 @@ export const RELATIONS = [
 export type RelationKind = (typeof RELATIONS)[number];
 
 export const RELATION_LABELS: Record<RelationKind, string> = {
-  addresses: "giải quyết",
-  proposes: "đề xuất",
-  uses: "dùng",
-  extends: "mở rộng",
-  improves_on: "cải tiến so với",
-  compared_with: "so sánh với",
-  evaluated_on: "đánh giá trên",
-  measured_by: "đo bằng",
-  achieves: "đạt",
-  part_of: "là thành phần của",
-  applied_to: "áp dụng cho",
-  related_to: "liên quan tới",
+  addresses: msg("giải quyết"),
+  proposes: msg("đề xuất"),
+  uses: msg("dùng"),
+  extends: msg("mở rộng"),
+  improves_on: msg("cải tiến so với"),
+  compared_with: msg("so sánh với"),
+  evaluated_on: msg("đánh giá trên"),
+  measured_by: msg("đo bằng"),
+  achieves: msg("đạt"),
+  part_of: msg("là thành phần của"),
+  applied_to: msg("áp dụng cho"),
+  related_to: msg("liên quan tới"),
 };
 
 /** EXTRACTED: bài viết rõ; INFERRED: suy ra từ nội dung bài (giống cách Graphify ghi độ tin cậy). */
@@ -303,7 +305,7 @@ export interface GraphMeta {
  * quan hệ phải nối hai đầu có thật. Ném lỗi (tiếng Việt) nếu không dùng được.
  */
 export function sanitizePaperGraph(raw: unknown, meta: GraphMeta): PaperGraph {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Claude không trả về đồ thị đúng định dạng.");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(t("Claude không trả về đồ thị đúng định dạng."));
   const obj = raw as Record<string, unknown>;
   const topics = uniqueLabels(Array.isArray(obj.topics) ? (obj.topics as unknown[]).filter((t): t is string => typeof t === "string") : [], GRAPH_LIMITS.topics);
 
@@ -347,7 +349,7 @@ export function sanitizePaperGraph(raw: unknown, meta: GraphMeta): PaperGraph {
     if (rawId) byRef.set(rawId, id);
     byRef.set(id, id);
   }
-  if (concepts.length === 0) throw new Error("Claude không trích được khái niệm nào từ bài này.");
+  if (concepts.length === 0) throw new Error(t("Claude không trích được khái niệm nào từ bài này."));
 
   const resolve = (value: unknown): string | null => {
     const text = cleanText(value, 80);
@@ -626,8 +628,12 @@ export interface PaperGraphInfo {
   job: GraphJobStatus;
   /** Bài có tóm tắt, hỏi đáp hoặc đoạn đánh dấu để dựng đồ thị từ ghi chú (không gửi PDF). */
   hasNotes: boolean;
-  /** Đã có phiên hỏi đáp: dựng từ cả bài sẽ rẽ nhánh phiên này (dùng lại bài Claude đã đọc). */
+  /** Đã có phiên hỏi đáp: dựng từ cả bài (cùng bên, cùng model) sẽ rẽ nhánh phiên này (dùng lại bài AI đã đọc). */
   hasSession: boolean;
+  /** Phiên hỏi đáp thuộc chương trình nào. */
+  sessionProvider?: Provider;
+  /** Model của lượt trả lời gần nhất (để biết dựng đồ thị có rẽ nhánh được phiên hỏi đáp không). */
+  sessionModel?: string;
   /** Chủ đề đã có trong thư viện (gợi ý khi sửa chủ đề). */
   knownTopics: string[];
 }

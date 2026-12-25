@@ -15,7 +15,7 @@ export type PaperRefPiece = string | { ref: PaperRef };
 const ID = String.raw`f-[a-z0-9]{6,32}`;
 const PAGE = String.raw`(?:\s*[,;:·]?\s*(?:tr\.|trang|pp?\.|page)\s*(\d{1,5})(?:\s*[–-]\s*(\d{1,5}))?)?`;
 /** "bài f-a1b2c3d4e5, tr. 5" (chữ "bài" và số trang không bắt buộc). */
-const REF_RE = new RegExp(String.raw`(?<![A-Za-z0-9-])(?:(?:bài|bai|paper)\s*:?\s*)?(${ID})(?![A-Za-z0-9])${PAGE}`, "gi");
+const REF_RE = new RegExp(String.raw`(?<![A-Za-z0-9-])(?:(?:bài|bai|paper)\s*:?\s*)?(${ID})(?![A-Za-z0-9])${PAGE}`, "gi"); // i18n-skip: regex
 const BRACKET_RE = /\[([^[\]\n]{3,300})\]/g;
 
 function toRef(id: string, start?: string, end?: string): PaperRef {

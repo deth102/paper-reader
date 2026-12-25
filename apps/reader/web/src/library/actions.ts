@@ -2,6 +2,7 @@
  * Thao tác với thư viện (dùng chung cho tab Thư viện, cây thư mục, khung xem trước, thanh tab):
  * thêm, chuyển, xóa bài; tạo, đổi tên, xóa thư mục. Kèm thông báo kết quả.
  */
+import { t } from "../../../shared/i18n.ts";
 import type { PaperRecord } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { showToast } from "../store.ts";
@@ -12,11 +13,11 @@ import { folderName, moveFolderColor, refreshLibrary, setLibrary } from "./libra
 export const PAPER_DRAG_TYPE = "application/x-paper-reader-paper";
 
 function errorToast(error: unknown): void {
-  showToast((error as Error).message || "Có lỗi xảy ra.", { kind: "error", timeout: 7000 });
+  showToast((error as Error).message || t("Có lỗi xảy ra."), { kind: "error", timeout: 7000 });
 }
 
 function folderLabel(folder: string): string {
-  return folder ? `“${folderName(folder)}”` : "thư viện";
+  return folder ? `“${folderName(folder)}”` : t("thư viện");
 }
 
 /** Hộp thoại chọn file của Windows: chép các PDF đã chọn vào thư mục. */
@@ -37,9 +38,12 @@ export async function addPapersWithPicker(folder: string): Promise<PaperRecord[]
 
 function reportAdded(added: number, existing: number, skipped: readonly string[], folder: string): void {
   const parts: string[] = [];
-  if (added) parts.push(`Đã chép ${added} bài vào ${folderLabel(folder)}.`);
-  if (existing) parts.push(`${existing} file đã nằm sẵn trong thư viện.`);
-  if (skipped.length) parts.push(`Bỏ qua ${skipped.length} file không phải PDF: ${skipped.slice(0, 3).join(", ")}${skipped.length > 3 ? "…" : ""}.`);
+  if (added) parts.push(t("Đã chép {n} bài vào {folder}.", { n: added, folder: folderLabel(folder) }));
+  if (existing) parts.push(t("{n} file đã nằm sẵn trong thư viện.", { n: existing }));
+  if (skipped.length) {
+    const names = skipped.slice(0, 3).join(", ") + (skipped.length > 3 ? "…" : "");
+    parts.push(t("Bỏ qua {n} file không phải PDF: {names}.", { n: skipped.length, names }));
+  }
   if (parts.length) showToast(parts.join(" "), { kind: skipped.length && !added ? "error" : "info", timeout: skipped.length ? 7000 : 3500 });
 }
 
@@ -53,7 +57,7 @@ export async function uploadFiles(files: readonly File[], folder: string): Promi
   }
   let added = 0;
   let last: PaperRecord | null = null;
-  showToast(pdfs.length > 1 ? `Đang chép ${pdfs.length} file…` : `Đang chép “${pdfs[0]!.name}”…`, { timeout: 2000 });
+  showToast(pdfs.length > 1 ? t("Đang chép {n} file…", { n: pdfs.length }) : t("Đang chép “{name}”…", { name: pdfs[0]!.name }), { timeout: 2000 });
   for (const file of pdfs) {
     try {
       last = await api.uploadPaper(file, folder);
@@ -71,7 +75,7 @@ export async function movePaper(id: string, folder: string): Promise<boolean> {
   try {
     const paper = await api.movePaper(id, folder);
     await refreshLibrary();
-    showToast(`Đã chuyển “${shorten(paper.title)}” tới ${folderLabel(folder)}.`);
+    showToast(t("Đã chuyển “{title}” tới {folder}.", { title: shorten(paper.title), folder: folderLabel(folder) }));
     return true;
   } catch (error) {
     errorToast(error);
@@ -85,7 +89,7 @@ export async function trashPaper(paper: PaperRecord): Promise<boolean> {
     closeTab(paper.id);
     if (workspace.get().selected === paper.id) selectPaper(null);
     await refreshLibrary();
-    showToast(`Đã đưa “${shorten(paper.title)}” vào Thùng rác.`, { timeout: 5000 });
+    showToast(t("Đã đưa “{title}” vào Thùng rác.", { title: shorten(paper.title) }), { timeout: 5000 });
     return true;
   } catch (error) {
     errorToast(error);
@@ -146,7 +150,7 @@ export async function deleteFolder(path: string): Promise<boolean> {
     await api.deleteFolder(path);
     folderGone(path);
     await refreshLibrary();
-    showToast(`Đã xóa thư mục “${folderName(path)}”.`);
+    showToast(t("Đã xóa thư mục “{name}”.", { name: folderName(path) }));
     return true;
   } catch (error) {
     errorToast(error);
@@ -158,7 +162,7 @@ export async function cleanupMissing(): Promise<void> {
   try {
     const { removed } = await api.cleanupLibrary();
     await refreshLibrary();
-    showToast(removed ? `Đã dọn dữ liệu của ${removed} bài đã xóa.` : "Không có gì để dọn.");
+    showToast(removed ? t("Đã dọn dữ liệu của {n} bài đã xóa.", { n: removed }) : t("Không có gì để dọn."));
   } catch (error) {
     errorToast(error);
   }

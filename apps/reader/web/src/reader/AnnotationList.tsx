@@ -1,5 +1,6 @@
 import { Fragment } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { t } from "../../../shared/i18n.ts";
 import {
   ANNOTATION_TYPE_LABELS,
   type Annotation,
@@ -8,6 +9,7 @@ import {
   COLOR_ORDER,
   COLORS,
 } from "../../../shared/types.ts";
+import { rich } from "../i18n.tsx";
 import { Icon } from "../Icon.tsx";
 import type { IconName } from "../icons.ts";
 import { showToast, useSubscribe } from "../store.ts";
@@ -60,13 +62,13 @@ function AnnotationItem({ a, selected, store, onSelect }: ItemProps) {
     >
       <div class="pr-ann-head">
         <Icon name={TYPE_ICONS[a.type]} size={15} class="pr-ann-icon" />
-        <span class="pr-ann-type">{ANNOTATION_TYPE_LABELS[a.type]}</span>
+        <span class="pr-ann-type">{t(ANNOTATION_TYPE_LABELS[a.type])}</span>
         {a.source === "ai" && <span class="tag">AI</span>}
         <span class="pr-ann-actions">
           <button
             class="icon-btn is-small"
-            title="Sửa ghi chú"
-            aria-label="Sửa ghi chú"
+            title={t("Sửa ghi chú")}
+            aria-label={t("Sửa ghi chú")}
             onClick={() => {
               setDraft(a.note);
               setEditing(true);
@@ -76,10 +78,10 @@ function AnnotationItem({ a, selected, store, onSelect }: ItemProps) {
           </button>
           <button
             class="icon-btn is-small is-danger"
-            title="Xóa"
-            aria-label="Xóa chú thích"
+            title={t("Xóa")}
+            aria-label={t("Xóa chú thích")}
             onClick={() => {
-              if (store.remove(a.id).length) showToast("Đã xóa chú thích.", { action: { label: "Hoàn tác", run: () => store.undoDelete() } });
+              if (store.remove(a.id).length) showToast(t("Đã xóa chú thích."), { action: { label: t("Hoàn tác"), run: () => store.undoDelete() } });
             }}
           >
             <Icon name="trash" size={14} />
@@ -93,7 +95,7 @@ function AnnotationItem({ a, selected, store, onSelect }: ItemProps) {
           value={draft}
           rows={4}
           autoFocus
-          placeholder="Viết ghi chú (hỗ trợ Markdown, công thức $...$)"
+          placeholder={t("Viết ghi chú (hỗ trợ Markdown, công thức $...$)")}
           onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
           onBlur={save}
           onKeyDown={(e) => {
@@ -107,7 +109,7 @@ function AnnotationItem({ a, selected, store, onSelect }: ItemProps) {
             <NoteHtml markdown={a.note} />
             {long && (
               <button class="link" onClick={() => setExpanded(!expanded)}>
-                {expanded ? "Thu gọn" : "Xem thêm"}
+                {expanded ? t("Thu gọn") : t("Xem thêm")}
               </button>
             )}
           </div>
@@ -154,9 +156,10 @@ export function AnnotationList({ store, selectedId, onSelect, onAskAi }: Annotat
   const usedColors = COLOR_ORDER.filter((c) => all.some((a) => a.color === c));
   const filterLabel = () => {
     const parts: string[] = [];
-    if (type !== "all") parts.push(ANNOTATION_TYPE_LABELS[type].toLowerCase());
-    if (colors.size) parts.push(`màu ${[...colors].map((c) => COLORS[c].label.toLowerCase()).join(", ")}`);
-    return `${filtered.length} chú thích${parts.length ? ` (${parts.join(", ")})` : ""}`;
+    if (type !== "all") parts.push(t(ANNOTATION_TYPE_LABELS[type]).toLowerCase());
+    if (colors.size) parts.push(t("màu {colors}", { colors: [...colors].map((c) => t(COLORS[c].label).toLowerCase()).join(", ") }));
+    const count = t("{n} chú thích", { n: filtered.length });
+    return parts.length ? `${count} (${parts.join(", ")})` : count;
   };
 
   let lastPage = 0;
@@ -166,17 +169,17 @@ export function AnnotationList({ store, selectedId, onSelect, onAskAi }: Annotat
         <input
           class="input pr-search"
           type="search"
-          aria-label="Tìm trong chú thích"
-          placeholder="Tìm trong chú thích…"
+          aria-label={t("Tìm trong chú thích")}
+          placeholder={t("Tìm trong chú thích…")}
           value={query}
           onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
           onKeyDown={(e) => e.stopPropagation()}
         />
-        <select class="select" aria-label="Lọc theo loại" value={type} onChange={(e) => setType((e.target as HTMLSelectElement).value as AnnotationType | "all")}>
-          <option value="all">Tất cả loại</option>
-          {(Object.keys(ANNOTATION_TYPE_LABELS) as AnnotationType[]).map((t) => (
-            <option key={t} value={t}>
-              {ANNOTATION_TYPE_LABELS[t]}
+        <select class="select" aria-label={t("Lọc theo loại")} value={type} onChange={(e) => setType((e.target as HTMLSelectElement).value as AnnotationType | "all")}>
+          <option value="all">{t("Tất cả loại")}</option>
+          {(Object.keys(ANNOTATION_TYPE_LABELS) as AnnotationType[]).map((kind) => (
+            <option key={kind} value={kind}>
+              {t(ANNOTATION_TYPE_LABELS[kind])}
             </option>
           ))}
         </select>
@@ -188,32 +191,32 @@ export function AnnotationList({ store, selectedId, onSelect, onAskAi }: Annotat
               key={c}
               class={`pr-color-dot${colors.has(c) ? " is-active" : ""}`}
               style={{ background: COLORS[c].hex }}
-              title={`Lọc màu ${COLORS[c].label.toLowerCase()}`}
-              aria-label={`Lọc màu ${COLORS[c].label.toLowerCase()}`}
+              title={t("Lọc màu {color}", { color: t(COLORS[c].label).toLowerCase() })}
+              aria-label={t("Lọc màu {color}", { color: t(COLORS[c].label).toLowerCase() })}
               aria-pressed={colors.has(c)}
               onClick={() => toggleColor(c)}
             />
           ))}
           {colors.size > 0 && (
             <button class="link" onClick={() => setColors(new Set())}>
-              Bỏ lọc
+              {t("Bỏ lọc")}
             </button>
           )}
         </div>
       )}
       {filtered.length > 0 && (
         <button class="btn pr-ask-ai" onClick={() => onAskAi(filtered, filterLabel())}>
-          <Icon name="sparkles" size={15} /> Hỏi AI về {filterLabel()}
+          <Icon name="sparkles" size={15} /> {t("Hỏi AI về {what}", { what: filterLabel() })}
         </button>
       )}
       <div class="pr-anns-list">
         {all.length === 0 && (
-          <EmptyState compact icon="highlighter" title="Chưa có chú thích nào">
-            Bôi đen chữ rồi chọn màu để <b>bôi màu</b>, hoặc dùng các công cụ <b>Ghi chú</b>, <b>Ô chữ</b>, <b>Vẽ tay</b> trên thanh công cụ.
+          <EmptyState compact icon="highlighter" title={t("Chưa có chú thích nào")}>
+            {rich(t("Bôi đen chữ rồi chọn màu để <b>bôi màu</b>, hoặc dùng các công cụ <b>Ghi chú</b>, <b>Ô chữ</b>, <b>Vẽ tay</b> trên thanh công cụ."))}
           </EmptyState>
         )}
         {all.length > 0 && filtered.length === 0 && (
-          <EmptyState compact icon="search" title="Không có chú thích nào khớp bộ lọc">
+          <EmptyState compact icon="search" title={t("Không có chú thích nào khớp bộ lọc")}>
             <button
               class="link"
               onClick={() => {
@@ -222,12 +225,12 @@ export function AnnotationList({ store, selectedId, onSelect, onAskAi }: Annotat
                 setColors(new Set());
               }}
             >
-              Bỏ hết bộ lọc
+              {t("Bỏ hết bộ lọc")}
             </button>
           </EmptyState>
         )}
         {filtered.map((a) => {
-          const header = a.page !== lastPage ? <div class="pr-page-sep">Trang {a.page}</div> : null;
+          const header = a.page !== lastPage ? <div class="pr-page-sep">{t("Trang {page}", { page: a.page })}</div> : null;
           lastPage = a.page;
           return (
             <Fragment key={a.id}>

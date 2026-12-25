@@ -5,6 +5,7 @@
  * và PAPER_READER_PICK_FOLDER; rỗng = như bấm Hủy.
  */
 import { execFile } from "node:child_process";
+import { t } from "../shared/i18n.ts";
 
 const OWNER = `
 Add-Type -AssemblyName System.Windows.Forms
@@ -15,15 +16,21 @@ $owner.Activate()
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 `;
 
-const FILES_SCRIPT = `${OWNER}
-$dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Filter = 'PDF (*.pdf)|*.pdf'; Title = 'Paper Reader - Thêm file PDF vào thư viện'; Multiselect = $true }
+/** Chuỗi PowerShell trong nháy đơn: nháy đơn bên trong viết đôi. */
+function psString(text: string): string {
+  return `'${text.replace(/'/g, "''")}'`;
+}
+
+/** Tiêu đề hộp thoại theo ngôn ngữ giao diện lúc mở (nên dựng script mỗi lần gọi). */
+const filesScript = () => `${OWNER}
+$dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Filter = 'PDF (*.pdf)|*.pdf'; Title = ${psString(t("Paper Reader - Thêm file PDF vào thư viện"))}; Multiselect = $true }
 $result = $dialog.ShowDialog($owner)
 $owner.Close()
 if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(($dialog.FileNames -join "\`n")) }
 `;
 
-const FOLDER_SCRIPT = `${OWNER}
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Chọn thư mục thư viện của Paper Reader'; ShowNewFolderButton = $true }
+const folderScript = () => `${OWNER}
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ Description = ${psString(t("Chọn thư mục thư viện của Paper Reader"))}; ShowNewFolderButton = $true }
 if ($env:PAPER_READER_PICK_START) { $dialog.SelectedPath = $env:PAPER_READER_PICK_START }
 $result = $dialog.ShowDialog($owner)
 $owner.Close()
@@ -46,7 +53,7 @@ function runDialog(script: string, extraEnv: Record<string, string> = {}): Promi
       ["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
       { windowsHide: true, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 30 * 60_000, env: { ...process.env, ...extraEnv } },
       (error, stdout) => {
-        if (error) reject(new Error("Không mở được hộp thoại."));
+        if (error) reject(new Error(t("Không mở được hộp thoại.")));
         else resolve(String(stdout).trim());
       },
     );
@@ -58,7 +65,7 @@ export async function pickPdfFiles(): Promise<string[]> {
   const preset = process.env.PAPER_READER_PICK_FILE;
   if (preset !== undefined) return preset.split("|").map((p) => p.trim()).filter(Boolean);
   if (process.platform !== "win32") return [];
-  return (await runDialog(FILES_SCRIPT)).split(/\r?\n/).map((p) => p.trim()).filter(Boolean);
+  return (await runDialog(filesScript())).split(/\r?\n/).map((p) => p.trim()).filter(Boolean);
 }
 
 /** Hộp thoại chọn thư mục; trả về đường dẫn hoặc null nếu bấm Hủy. */
@@ -66,5 +73,5 @@ export async function pickFolderDialog(startDir?: string): Promise<string | null
   const preset = process.env.PAPER_READER_PICK_FOLDER;
   if (preset !== undefined) return preset || null;
   if (process.platform !== "win32") return null;
-  return (await runDialog(FOLDER_SCRIPT, startDir ? { PAPER_READER_PICK_START: startDir } : {})) || null;
+  return (await runDialog(folderScript(), startDir ? { PAPER_READER_PICK_START: startDir } : {})) || null;
 }

@@ -8,16 +8,20 @@ import "@fontsource/be-vietnam-pro/600.css";
 import "@fontsource/be-vietnam-pro/700.css";
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { connectEvents, onServerEvent } from "./events.ts";
+import { t } from "../../shared/i18n.ts";
+import { connection, connectEvents, onServerEvent } from "./events.ts";
 import { GraphView } from "./graph/GraphView.tsx";
+import { rich, syncUiLanguage } from "./i18n.tsx";
 import { Icon } from "./Icon.tsx";
 import type { IconName } from "./icons.ts";
 import { LibraryTab } from "./library/LibraryTab.tsx";
 import { folderColor, folderColors, library, paperById, refreshLibrary, scheduleLibraryRefresh } from "./library/libraryStore.ts";
 import { Reader } from "./reader/Reader.tsx";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
-import { dismissToast, refreshStatus, toasts, useStore } from "./store.ts";
+import { appStatus, dismissToast, refreshStatus, toasts, useRemote, useStore } from "./store.ts";
 import "./styles.css";
+import { applyAppearance, appearanceOf } from "./theme.ts";
+import { stopIosFocusZoom } from "./touch.ts";
 import { Spinner } from "./ui.tsx";
 import { activateTab, answering, applyRoute, closeTab, cycleTab, mountedReaders, moveTab, showLibrary, showView, type View, workspace } from "./workspace.ts";
 
@@ -25,22 +29,22 @@ function Toasts() {
   const list = useStore(toasts);
   return (
     <div class="toasts" role="status" aria-live="polite">
-      {list.map((t) => (
-        <div key={t.id} class={`toast${t.kind === "error" ? " is-error" : ""}`}>
-          <Icon name={t.kind === "error" ? "circle-exclamation-point" : "circle-check"} size={16} />
-          <span>{t.message}</span>
-          {t.action && (
+      {list.map((toast) => (
+        <div key={toast.id} class={`toast${toast.kind === "error" ? " is-error" : ""}`}>
+          <Icon name={toast.kind === "error" ? "circle-exclamation-point" : "circle-check"} size={16} />
+          <span>{toast.message}</span>
+          {toast.action && (
             <button
               class="toast-action"
               onClick={() => {
-                t.action!.run();
-                dismissToast(t.id);
+                toast.action!.run();
+                dismissToast(toast.id);
               }}
             >
-              {t.action.label}
+              {toast.action.label}
             </button>
           )}
-          <button class="toast-x" aria-label="Đóng thông báo" onClick={() => dismissToast(t.id)}>
+          <button class="toast-x" aria-label={t("Đóng thông báo")} onClick={() => dismissToast(toast.id)}>
             <Icon name="x" size={14} />
           </button>
         </div>
@@ -49,9 +53,24 @@ function Toasts() {
   );
 }
 
+/** Dùng trên iPad: máy tính tắt, ngủ hay mất mạng. Tự ẩn khi nối lại được. */
+function ConnectionBanner() {
+  const state = useStore(connection);
+  const remote = useRemote();
+  if (!remote || state !== "lost") return null;
+  return (
+    <div class="conn-banner" role="alert">
+      <Icon name="wifi-off" size={16} />
+      <span>
+        {rich(t("<b>Mất kết nối với máy tính.</b> Kiểm tra máy tính còn bật, và Tailscale đang bật trên cả hai máy. Đang thử kết nối lại…"))}
+      </span>
+    </div>
+  );
+}
+
 const RAIL: { view: View; icon: IconName; label: string }[] = [
-  { view: "read", icon: "book-open", label: "Đọc báo" },
-  { view: "graph", icon: "waypoints", label: "Đồ thị" },
+  { view: "read", icon: "book-open", label: t("Đọc báo") },
+  { view: "graph", icon: "waypoints", label: t("Đồ thị") },
 ];
 
 function Rail() {
@@ -69,9 +88,9 @@ function Rail() {
     </button>
   );
   return (
-    <nav class="rail" aria-label="Màn hình">
+    <nav class="rail" aria-label={t("Màn hình")}>
       <div class="rail-group">{RAIL.map((r) => item(r.view, r.icon, r.label))}</div>
-      <div class="rail-group">{item("settings", "settings", "Cài đặt")}</div>
+      <div class="rail-group">{item("settings", "settings", t("Cài đặt"))}</div>
     </nav>
   );
 }
@@ -100,7 +119,7 @@ function TabBar() {
   };
 
   return (
-    <div class="tabs" ref={scrollRef} role="tablist" aria-label="Tab đọc báo" onKeyDown={onKeyDown}>
+    <div class="tabs" ref={scrollRef} role="tablist" aria-label={t("Tab đọc báo")} onKeyDown={onKeyDown}>
       <button
         role="tab"
         aria-selected={w.active === null}
@@ -109,11 +128,11 @@ function TabBar() {
         onClick={showLibrary}
       >
         <Icon name="library" size={16} />
-        <span class="tab-title">Thư viện</span>
+        <span class="tab-title">{t("Thư viện")}</span>
       </button>
       {w.tabs.map((tab, index) => {
         const paper = paperById(tab.id);
-        const title = paper?.title ?? tab.title ?? "Đang mở…";
+        const title = paper?.title ?? tab.title ?? t("Đang mở…");
         const active = w.active === tab.id;
         const color = paper ? folderColor(paper.folder) : "transparent";
         return (
@@ -153,10 +172,10 @@ function TabBar() {
           >
             {paper && <span class="flag-top" aria-hidden="true" />}
             <button role="tab" aria-selected={active} tabIndex={active ? 0 : -1} class="tab-main" title={title} onClick={() => activateTab(tab.id)}>
-              {busy.has(tab.id) && <Spinner label="Claude đang trả lời" />}
-              <span class="tab-title">{title || "Đang mở…"}</span>
+              {busy.has(tab.id) && <Spinner label={t("AI đang trả lời")} />}
+              <span class="tab-title">{title || t("Đang mở…")}</span>
             </button>
-            <button class="tab-x" title="Đóng tab (bấm chuột giữa)" aria-label={`Đóng tab ${title}`} onClick={() => closeTab(tab.id)}>
+            <button class="tab-x" title={t("Đóng tab (bấm chuột giữa)")} aria-label={t("Đóng tab {title}", { title })} onClick={() => closeTab(tab.id)}>
               <Icon name="x" size={14} />
             </button>
           </div>
@@ -190,6 +209,8 @@ function App() {
       void refreshLibrary();
     });
     const off = onServerEvent((event) => {
+      // "remote": chỉ mục Dùng trên iPad trong Cài đặt cần (tự nghe riêng).
+      if (event.type === "remote") return;
       if (event.type === "settings") {
         void refreshStatus();
         scheduleLibraryRefresh(100);
@@ -216,7 +237,7 @@ function App() {
 
   useEffect(() => {
     if (w.view === "graph") setGraphMounted(true);
-    if (w.view === "read" && w.active === null) document.title = "Thư viện · Paper Reader";
+    if (w.view === "read" && w.active === null) document.title = t("Thư viện · Paper Reader");
   }, [w.view, w.active]);
 
   // Tab đang mở luôn được giữ trong bộ nhớ. Vẽ theo thứ tự cố định (theo id) để đổi tab không làm
@@ -232,7 +253,8 @@ function App() {
     <div class="app">
       <Rail />
       <div class="main">
-        {w.view === "read" ? <TabBar /> : w.view === "graph" ? <ViewHeader title="Đồ thị" icon="waypoints" /> : <ViewHeader title="Cài đặt" icon="settings" />}
+        <ConnectionBanner />
+        {w.view === "read" ? <TabBar /> : w.view === "graph" ? <ViewHeader title={t("Đồ thị")} icon="waypoints" /> : <ViewHeader title={t("Cài đặt")} icon="settings" />}
         <div class="views">
           <div class={`view${w.view === "read" && w.active === null ? "" : " is-hidden"}`}>
             <LibraryTab visible={w.view === "read" && w.active === null} />
@@ -262,4 +284,13 @@ function App() {
   );
 }
 
+// Cài đặt giao diện (đổi ở đây hay ở máy khác, ví dụ iPad): theme đổi ngay; ngôn ngữ đổi thì tải lại trang.
+appStatus.subscribe(() => {
+  const settings = appStatus.get()?.settings;
+  if (!settings) return;
+  applyAppearance(appearanceOf(settings));
+  syncUiLanguage(settings.uiLanguage);
+});
+
+stopIosFocusZoom();
 render(<App />, document.getElementById("app")!);

@@ -10,7 +10,8 @@
  */
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
 import type { GraphView, ViewEdge, ViewNode } from "../../../shared/graphView.ts";
-import { EDGE, EDGE_INNER, INK, kindColor } from "./colors.ts";
+import { t } from "../../../shared/i18n.ts";
+import { graphPalette, kindColor } from "./colors.ts";
 
 interface SimNode extends SimulationNodeDatum {
   id: string;
@@ -52,9 +53,6 @@ const NODE_MAX_SCALE = 1.6;
 /** Từ mức phóng này trở lên mới hiện tên bài. */
 const PAPER_LABEL_K = 0.42;
 const FONT = '"Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
-const SELECTION = "#ffd23f";
-const TEXT = "#1d1d1b";
-const TEXT_2 = "#5c5a53";
 const LABEL_H = 15;
 
 function radius(node: ViewNode): number {
@@ -111,6 +109,12 @@ export class ForceGraph {
   #following = false;
   #anim: { from: Transform; to: Transform; start: number } | null = null;
   #drag: { node: SimNode | null; x: number; y: number; moved: boolean; tx: number; ty: number; pointerId: number } | null = null;
+  /** Cảm ứng (iPad): các ngón đang chạm. Hai ngón thì chụm để phóng to, cùng dời để kéo. */
+  #touches = new Map<number, { x: number; y: number }>();
+  #pinch: { distance: number; x: number; y: number } | null = null;
+  /** Lần chạm trước, để nhận "chạm hai lần" (Safari trên iPad không phải lúc nào cũng báo bấm đúp). */
+  #lastTap: { at: number; x: number; y: number } | null = null;
+  #lastPointerType = "mouse";
   readonly #resize: ResizeObserver;
   readonly #cleanup: (() => void)[] = [];
 
@@ -127,6 +131,12 @@ export class ForceGraph {
     this.#resize.observe(container);
     this.#onResize();
     this.#bindEvents();
+    // Đổi theme: vẽ lại bằng bảng màu mới.
+    const onTheme = () => {
+      this.#dirty = true;
+    };
+    window.addEventListener("pr-themechange", onTheme);
+    this.#cleanup.push(() => window.removeEventListener("pr-themechange", onTheme));
     // Phông chữ tải xong thì đo lại bề rộng chữ.
     void document.fonts?.ready.then(() => {
       this.#textWidths.clear();
@@ -215,7 +225,13 @@ export class ForceGraph {
       // Phần lớn điểm là mới: đặt khung nhìn ngay thay vì lướt từ chỗ cũ.
       if (share > 0.3 || reducedMotion()) this.#snapToFit();
     }
-    this.#canvas.setAttribute("aria-label", `Đồ thị: ${view.papers} bài, ${view.nodes.length - view.papers} khái niệm. Dùng khung Chi tiết bên phải để đọc nội dung.`);
+    this.#canvas.setAttribute(
+      "aria-label",
+      t("Đồ thị: {papers}, {concepts}. Dùng khung Chi tiết bên phải để đọc nội dung.", {
+        papers: t("{n} bài", { n: view.papers }),
+        concepts: t("{n} khái niệm", { n: view.nodes.length - view.papers }),
+      }),
+    );
     this.#dirty = true;
   }
 
@@ -480,6 +496,7 @@ export class ForceGraph {
     const focusId = this.#hover?.id ?? this.#selected;
     const screen = (px: number) => px / k;
     const edgeWidth = screen(1.2 * Math.min(1.6, Math.max(0.7, k)));
+    const colors = graphPalette();
 
     // Đường nối.
     ctx.lineCap = "round";
@@ -489,7 +506,7 @@ export class ForceGraph {
       if (s.x === undefined || t.x === undefined) continue;
       const touches = focusId !== null && (s.id === focusId || t.id === focusId);
       ctx.globalAlpha = focus ? (touches ? 1 : 0.07) : this.#highlight ? 0.35 : 0.9;
-      ctx.strokeStyle = touches ? INK : l.inner ? EDGE_INNER : EDGE;
+      ctx.strokeStyle = touches ? colors.ink : l.inner ? colors.edgeInner : colors.edge;
       ctx.lineWidth = edgeWidth * (touches ? 1.4 : 1) * (1 + Math.min(2, l.data.weight - 1) * 0.35);
       ctx.setLineDash(l.data.inferred ? [screen(4), screen(3)] : []);
       ctx.beginPath();
@@ -509,26 +526,26 @@ export class ForceGraph {
         if (n.id === this.#selected || this.#highlight?.has(n.id)) {
           ctx.beginPath();
           ctx.arc(n.x, n.y, r + screen(5), 0, Math.PI * 2);
-          ctx.fillStyle = SELECTION;
+          ctx.fillStyle = colors.sel;
           ctx.fill();
         }
         ctx.beginPath();
         ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
         if (n.data.type === "paper") {
-          ctx.fillStyle = INK;
+          ctx.fillStyle = colors.ink;
           ctx.fill();
           if (!n.data.hasGraph) {
             // Bài chưa có đồ thị: vòng rỗng.
             ctx.beginPath();
             ctx.arc(n.x, n.y, r * 0.45, 0, Math.PI * 2);
-            ctx.fillStyle = "#fff";
+            ctx.fillStyle = colors.bg;
             ctx.fill();
           }
         } else {
           ctx.fillStyle = kindColor(n.data.kind);
           ctx.fill();
           ctx.lineWidth = screen(1.5) * Math.min(1.4, Math.max(0.8, k));
-          ctx.strokeStyle = INK;
+          ctx.strokeStyle = colors.ink;
           ctx.stroke();
         }
       }
@@ -619,9 +636,9 @@ export class ForceGraph {
       const label = this.#labelText(n, isFocus);
       const y = (sy - this.#t.y) / k;
       ctx.lineWidth = screen(4);
-      ctx.strokeStyle = "#fff";
+      ctx.strokeStyle = colors.bg;
       ctx.strokeText(label, n.x, y);
-      ctx.fillStyle = isPaper ? TEXT : TEXT_2;
+      ctx.fillStyle = isPaper ? colors.text : colors.text2;
       ctx.fillText(label, n.x, y);
     }
 
@@ -672,6 +689,34 @@ export class ForceGraph {
     }
   }
 
+  /** Thôi kéo (điểm hay nền) mà không chọn gì: khi ngón thứ hai chạm xuống để chụm. */
+  #cancelDrag(): void {
+    const drag = this.#drag;
+    if (!drag) return;
+    this.#drag = null;
+    if (drag.node) {
+      drag.node.fx = null;
+      drag.node.fy = null;
+      this.#sim?.alphaTarget(0);
+    }
+  }
+
+  /** Cảm ứng: chạm hai lần vào một điểm để mở bài, vào nền để phóng to chỗ đó. */
+  #onTap(e: PointerEvent, node: SimNode | null): void {
+    const now = Date.now();
+    const last = this.#lastTap;
+    if (last && now - last.at < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30) {
+      this.#lastTap = null;
+      if (node) this.#callbacks.onOpen(node.data);
+      else {
+        const rect = this.#canvas.getBoundingClientRect();
+        this.#zoomAt(e.clientX - rect.left, e.clientY - rect.top, 1.6, true);
+      }
+      return;
+    }
+    this.#lastTap = { at: now, x: e.clientX, y: e.clientY };
+  }
+
   #bindEvents(): void {
     const canvas = this.#canvas;
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, options?: AddEventListenerOptions) => {
@@ -691,6 +736,23 @@ export class ForceGraph {
     );
 
     on("pointerdown", (e) => {
+      this.#lastPointerType = e.pointerType;
+      if (e.pointerType !== "mouse") {
+        // Ngón đầu tiên của một lần chạm mới: bỏ các ngón cũ còn sót (lỡ mất sự kiện nhấc tay).
+        if (e.isPrimary) {
+          this.#touches.clear();
+          this.#pinch = null;
+        }
+        this.#touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.#touches.size >= 2) {
+          // Ngón thứ hai chạm xuống: thôi kéo, chuyển sang chụm.
+          this.#cancelDrag();
+          const [a, b] = [...this.#touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+          this.#pinch = { distance: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
       if (e.button !== 0) return;
       canvas.setPointerCapture(e.pointerId);
       const node = this.#hit(e.clientX, e.clientY);
@@ -700,6 +762,23 @@ export class ForceGraph {
     });
 
     on("pointermove", (e) => {
+      if (this.#touches.has(e.pointerId)) this.#touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pinch = this.#pinch;
+      if (pinch && this.#touches.size >= 2) {
+        const [a, b] = [...this.#touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        const x = (a.x + b.x) / 2;
+        const y = (a.y + b.y) / 2;
+        this.#releaseCamera();
+        this.#anim = null;
+        this.#t.x += x - pinch.x;
+        this.#t.y += y - pinch.y;
+        const rect = canvas.getBoundingClientRect();
+        if (pinch.distance > 0 && distance > 0) this.#zoomAt(x - rect.left, y - rect.top, distance / pinch.distance);
+        this.#pinch = { distance, x, y };
+        this.#dirty = true;
+        return;
+      }
       const drag = this.#drag;
       if (drag && drag.pointerId === e.pointerId) {
         const dx = e.clientX - drag.x;
@@ -736,6 +815,11 @@ export class ForceGraph {
     });
 
     const end = (e: PointerEvent) => {
+      // Hết chụm: ngón còn lại không chọn, không kéo gì cho tới khi nhấc hết tay.
+      if (this.#touches.delete(e.pointerId) && this.#pinch) {
+        if (this.#touches.size < 2) this.#pinch = null;
+        return;
+      }
       const drag = this.#drag;
       if (!drag || drag.pointerId !== e.pointerId) return;
       this.#drag = null;
@@ -750,6 +834,7 @@ export class ForceGraph {
         this.#selected = id;
         this.#dirty = true;
         this.#callbacks.onSelect(drag.node?.data ?? null);
+        if (e.pointerType !== "mouse") this.#onTap(e, drag.node);
       }
     };
     on("pointerup", end);
@@ -761,6 +846,8 @@ export class ForceGraph {
       }
     });
     on("dblclick", (e) => {
+      // Cảm ứng: "chạm hai lần" đã xử lý ở #onTap.
+      if (this.#lastPointerType !== "mouse") return;
       const node = this.#hit(e.clientX, e.clientY);
       if (node) this.#callbacks.onOpen(node.data);
       else this.zoomBy(1.6);

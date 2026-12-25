@@ -5,6 +5,7 @@
  */
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PDFDocument } from "pdf-lib";
+import { t } from "../../../shared/i18n.ts";
 import { addAnnotationsToDocument } from "../../../shared/pdfAnnotations.ts";
 import type { Annotation, TextBoxAnnotation } from "../../../shared/types.ts";
 import { COLORS } from "../../../shared/types.ts";
@@ -57,7 +58,7 @@ export async function renderTextBoxPng(a: TextBoxAnnotation, pageWidthPt: number
   ctx.textBaseline = "top";
   lines.forEach((line, i) => ctx.fillText(line, pad, pad + i * lineHeight + fontPx * 0.12));
   const png = await new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Không vẽ được ô chữ."))), "image/png"),
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error(t("Không vẽ được ô chữ.")))), "image/png"),
   );
   return new Uint8Array(await png.arrayBuffer());
 }
@@ -74,7 +75,7 @@ export async function exportAnnotatedPdf(
 ): Promise<ExportResult> {
   const doc = await PDFDocument.load(original, { ignoreEncryption: true, updateMetadata: false });
   if (doc.isEncrypted) {
-    throw new Error("File PDF này được mã hóa nên không thể ghi thêm chú thích. Bạn vẫn có thể xuất ghi chú ra Markdown.");
+    throw new Error(t("File PDF này được mã hóa nên không thể ghi thêm chú thích. Bạn vẫn có thể xuất ghi chú ra Markdown."));
   }
   const pngs = new Map<string, Uint8Array>();
   for (const a of annotations) {

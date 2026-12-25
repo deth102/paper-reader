@@ -8,6 +8,7 @@
  * - Thư mục lớn: chỉ giữ các khái niệm có ở từ 2 bài trở lên (để đồ thị còn đọc được).
  */
 import { CONCEPT_KIND_LABELS, type ConceptKind, conceptPaperIds, type LibraryConcept, type LibraryGraph, type NodeRef, RELATION_LABELS, type RelationKind } from "./graph.ts";
+import { msg, t } from "./i18n.ts";
 
 export interface ViewNode {
   /** "p:<mã bài>" hoặc "c:<khóa khái niệm>". */
@@ -79,7 +80,7 @@ export interface GraphViewOptions {
 
 export const VIEW_MAX_NODES = 600;
 
-export const VIEW_RELATION_LABELS: Record<ViewRelation, string> = { ...RELATION_LABELS, mentions: "nhắc tới" };
+export const VIEW_RELATION_LABELS: Record<ViewRelation, string> = { ...RELATION_LABELS, mentions: msg("nhắc tới") };
 
 export function viewNodeId(ref: NodeRef): string {
   return ref.type === "paper" ? `p:${ref.id}` : `c:${ref.key}`;
@@ -180,7 +181,7 @@ export function buildGraphView(lib: LibraryGraph, options: GraphViewOptions = {}
   for (const node of nodes) sizes.set(node.community, (sizes.get(node.community) ?? 0) + 1);
   const known = new Map((options.communities ?? []).map((c) => [c.id, c.label]));
   const communities = [...sizes.entries()]
-    .map(([id, size]) => ({ id, label: known.get(id) ?? `Cụm ${id + 1}`, size }))
+    .map(([id, size]) => ({ id, label: known.get(id) ?? t("Cụm {id}", { id: id + 1 }), size }))
     .sort((a, b) => b.size - a.size || a.id - b.id);
 
   return {

@@ -1,5 +1,6 @@
 // Kiểm thử toàn bộ ứng dụng trong trình duyệt Edge thật (playwright-core, channel "msedge").
-// Dùng Claude Code giả (test/fixtures/fake-claude.mjs) nên không tốn hạn mức gói Claude.
+// Dùng Claude Code giả (test/fixtures/fake-claude.mjs) và Codex giả (test/fixtures/fake-codex.mjs) nên không tốn
+// hạn mức gói Claude hay gói ChatGPT, và không đụng tới ~/.claude, ~/.codex thật.
 // Mọi thứ nằm trong một thư mục tạm: dữ liệu app, thư mục thư viện, Thùng rác giả (PAPER_READER_TRASH_DIR),
 // hộp thoại chọn file giả (PAPER_READER_PICK_FILE); không mở File Explorer hay trình duyệt khác (PAPER_READER_NO_EXTERNAL).
 //
@@ -9,8 +10,9 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFDocument, PDFName, StandardFonts } from "pdf-lib";
 import { chromium } from "playwright-core";
@@ -19,6 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const appDir = join(here, "..");
 const toyPdf = join(here, "fixtures", "toy-paper.pdf");
 const fakeClaude = join(appDir, "test", "fixtures", "fake-claude.mjs");
+const fakeCodex = join(appDir, "test", "fixtures", "fake-codex.mjs");
 const port = 5300 + Math.floor(Math.random() * 400);
 const base = `http://127.0.0.1:${port}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -32,6 +35,18 @@ let failures = 0;
 function check(condition, label, detail) {
   console.log(`${condition ? "  ✓" : "  ✗"} ${label}${!condition && detail !== undefined ? ` — ${JSON.stringify(detail)}` : ""}`);
   if (!condition) failures++;
+}
+
+/** Một cổng trống do hệ điều hành chọn (dải cổng tạm, không trùng các cổng trình duyệt chặn như 6667). */
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
 }
 
 async function waitFor(fn, label, timeoutMs = 15000) {
@@ -88,15 +103,46 @@ await copyFile(toyPdf, sourceA);
 await variant(sourceB, "Widget Variant B");
 await variant(sourceD, "Widget Variant D");
 const toyBytes = await readFile(toyPdf);
+// Thư mục Codex giả (CODEX_HOME): danh sách model như Codex thật tải về ~/.codex, phiên của Codex giả.
+const codexHome = join(workDir, "codex-home");
+await mkdir(codexHome, { recursive: true });
+await writeFile(
+  join(codexHome, "models_cache.json"),
+  JSON.stringify({
+    fetched_at: "2026-12-20T00:00:00Z",
+    models: [
+      {
+        slug: "gpt-fake-mini",
+        display_name: "GPT-Fake-Mini",
+        description: "Fast and affordable.",
+        default_reasoning_level: "low",
+        supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }],
+        visibility: "list",
+        priority: 1,
+      },
+      { slug: "gpt-fake-pro", display_name: "GPT-Fake-Pro", description: "Best.", supported_reasoning_levels: [{ effort: "medium" }], visibility: "list", priority: 2 },
+    ],
+  }),
+);
+const codexLog = join(workDir, "fake-codex.log");
+const codexCalls = async () =>
+  existsSync(codexLog)
+    ? (await readFile(codexLog, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : [];
 const folderName = "Digital Twin";
 const folderDir = join(libraryDir, folderName);
 const subName = "Mô phỏng";
 const subDir = join(folderDir, subName);
 
+// Không để lọt API key của OpenAI vào máy chủ thử (Codex giả không cần, Codex thật thì sẽ bị tính tiền theo API).
+const { OPENAI_API_KEY: _openai, CODEX_API_KEY: _codexKey, ...baseEnv } = process.env;
 const server = spawn(process.execPath, [join(appDir, "server", "main.ts"), "--no-open", "--port", String(port)], {
   cwd: appDir,
   env: {
-    ...process.env,
+    ...baseEnv,
     PAPER_READER_DATA_DIR: appData,
     PAPER_READER_LIBRARY_DIR: libraryDir,
     PAPER_READER_TRASH_DIR: trashDir,
@@ -106,7 +152,13 @@ const server = spawn(process.execPath, [join(appDir, "server", "main.ts"), "--no
     PAPER_READER_PICK_FILE: `${sourceA}|${sourceB}`,
     // Cấu hình Claude Code giả: không đụng tới ~/.claude thật.
     CLAUDE_CONFIG_DIR: join(workDir, "claude-config"),
+    // Codex giả và thư mục Codex tạm: không bao giờ chạy Codex thật hay đọc ~/.codex.
+    PAPER_READER_CODEX: fakeCodex,
+    CODEX_HOME: codexHome,
+    FAKE_CODEX_LOG: codexLog,
     APPDATA: join(workDir, "fake-appdata"),
+    // Cổng cho iPad (mục 18) chỉ nghe ở 127.0.0.1: không mở ra mạng, Windows không hỏi tường lửa.
+    PAPER_READER_REMOTE_HOST: "127.0.0.1",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -147,6 +199,10 @@ try {
   const api = async (path) => (await fetch(`${base}/api/${path}`)).json();
   const post = async (path, body) =>
     (await fetch(`${base}/api/${path}`, { method: "POST", headers: { "x-paper-reader": "1", "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) })).json();
+  const put = async (path, body) =>
+    (await fetch(`${base}/api/${path}`, { method: "PUT", headers: { "x-paper-reader": "1", "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) })).json();
+  /** Chờ một điều kiện trên trang; thử lại cả khi trang đang tải lại (đổi ngôn ngữ thì trang tải lại). */
+  const until = (target, fn, label, timeoutMs = 20000) => waitFor(() => target.evaluate(fn), label, timeoutMs);
   const blur = () => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
   const rowOf = (id) => `.table-body .tr[data-id="${id}"]`;
   const tabOf = (id) => `.tab[data-id="${id}"]`;
@@ -500,8 +556,15 @@ try {
   // ---------- 11. Cài đặt ----------
   console.log("11. Cài đặt");
   await page.locator(".rail-btn[aria-label='Cài đặt']").click();
-  await page.waitForSelector(".settings .status-box.is-ok");
-  check((await page.locator(".settings .status-box").innerText()).includes("9.9.9"), "Tìm thấy Claude Code (giả lập) và hiện phiên bản");
+  await page.waitForSelector(".settings .claude-status.is-ok");
+  check((await page.locator(".settings .claude-status").innerText()).includes("9.9.9"), "Tìm thấy Claude Code (giả lập) và hiện phiên bản");
+  await page.waitForSelector(".settings .codex-status.is-ok");
+  const codexBox = await page.locator(".settings .codex-status").innerText();
+  check(codexBox.includes("0.0.0-fake") && codexBox.includes("tài khoản ChatGPT"), "Tìm thấy Codex (giả lập): phiên bản, đăng nhập bằng ChatGPT", codexBox);
+  const codexOptions = await page.locator("#set-model optgroup[label='Codex · gói ChatGPT'] option").evaluateAll((els) => els.map((e) => e.value));
+  check(codexOptions.join() === "codex:gpt-fake-mini,codex:gpt-fake-pro,codex:", "Ô chọn model có nhóm Codex · gói ChatGPT, model lấy từ Codex trên máy", codexOptions);
+  check((await page.locator("#set-graph-model option[value='']").count()) === 1, "Ô model dựng đồ thị không lặp lựa chọn mặc định");
+  await shot("08a-settings-programs");
   check(!(await page.locator("body").innerText()).includes("test@example.com"), "Không hiện email tài khoản");
   check((await page.locator(".settings .set-path code").innerText()).trim() === libraryDir, "Hiện thư mục thư viện đang dùng");
   check(await page.locator("#set-autograph").isChecked(), "Mặc định bật tự dựng đồ thị nhỏ");
@@ -556,6 +619,57 @@ try {
   check((await page.locator(`${V} .pr-chat .pr-turn`).last().innerText()).includes("lượt 1"), "Cuộc trò chuyện mới (xác nhận tại chỗ): phiên Claude mới");
   await sleep(1500);
   check(!(await api(`papers/${idC}/graph`)).graph, "Tắt tự dựng đồ thị: hỏi xong không tự dựng");
+
+  // ---------- 12b. Hỏi bằng Codex (gói ChatGPT), đổi qua lại với Claude ----------
+  console.log("12b. Bài C: hỏi bằng Codex giả, đổi qua lại với Claude");
+  await picker.selectOption("codex:gpt-fake-mini");
+  await page.waitForSelector(`${V} .pr-model-note`);
+  const toCodexNote = await page.locator(`${V} .pr-model-note`).innerText();
+  check(/GPT-Fake-Mini.*đọc lại cả bài kèm lịch sử hỏi đáp.*Claude và Codex/.test(toCodexNote), "Đổi sang Codex: báo bên mới đọc lại bài kèm lịch sử hỏi đáp", toCodexNote);
+  const codexNotice = await page.locator(`${V} .pr-notice`).innerText();
+  check(/Codex không đọc thẳng file PDF/.test(codexNotice) && /ảnh chụp\s+các trang/.test(codexNotice), "Báo trước Codex đọc chữ kèm ảnh chụp các trang", codexNotice);
+  const codexBadge = await page.locator(`${V} .pr-chat-status`).innerText();
+  check(codexBadge.includes("Codex · gói ChatGPT"), "Dòng gói theo model đang chọn: Codex · gói ChatGPT", codexBadge);
+  await page.locator(`${V} .pr-input`).fill("Hằng số hiệu chỉnh là bao nhiêu?");
+  await page.keyboard.press("Enter");
+  await waitFor(async () => (await doneTurns()) >= 2, "câu trả lời của Codex", 30000);
+  const codexTurn = page.locator(`${V} .pr-chat .pr-turn`).last();
+  const codexAnswer = await codexTurn.innerText();
+  check(codexAnswer.includes("Codex trả lời (lượt 1") && codexAnswer.includes("ảnh trang: 3"), "Codex mở phiên mới, nhận chữ kèm ảnh chụp 3 trang", codexAnswer.slice(0, 160));
+  check(codexAnswer.includes("Có lời dặn") && codexAnswer.includes("Có lịch sử hỏi đáp"), "Phiên Codex mới nhận lời dặn và lịch sử hỏi đáp với Claude", codexAnswer.slice(0, 300));
+  const codexChips = await codexTurn.locator(".pr-cite").evaluateAll((els) => els.map((e) => e.dataset.page));
+  check(codexChips.includes("2") && codexChips.includes("3"), "Chip [tr. 2] và (tr. 3) trong câu trả lời của Codex", codexChips);
+  const codexMeta = await codexTurn.locator(".pr-meta").innerText();
+  check(codexMeta.includes("GPT-Fake-Mini") && codexMeta.includes("chữ + ảnh trang"), "Ghi model Codex và cách gửi bài", codexMeta);
+  check((await page.locator(`${V} .pr-model-note`).count()) === 0, "Hết báo đọc lại bài sau lượt Codex đầu tiên");
+  check((await page.locator(`${V} .pr-notice`).count()) === 0, "Phiên Codex đã có bài: không còn thông báo gửi chữ + ảnh");
+  await page.locator(`${V} .pr-input`).fill("Hỏi tiếp bằng Codex");
+  await page.keyboard.press("Enter");
+  await waitFor(async () => (await doneTurns()) >= 3, "câu hỏi tiếp bằng Codex", 30000);
+  check((await page.locator(`${V} .pr-chat .pr-turn`).last().innerText()).includes("lượt 2"), "Câu hỏi tiếp nối tiếp phiên Codex (exec resume)");
+  const execs = await codexCalls();
+  const [firstExec, nextExec] = [execs.at(-2), execs.at(-1)];
+  check(firstExec?.sub === "new" && firstExec.images.length === 3 && firstExec.model === "gpt-fake-mini", "Lượt mở phiên Codex gửi kèm ảnh 3 trang", firstExec && { sub: firstExec.sub, images: firstExec.images.length });
+  check(nextExec?.sub === "resume" && nextExec.images.length === 0, "Lượt nối tiếp không gửi lại ảnh", nextExec && { sub: nextExec.sub, images: nextExec.images.length });
+  check(
+    execs.every((e) => e.args.includes("--ignore-user-config") && e.args.includes("read-only") && e.disabled.includes("shell_tool")),
+    "Codex chạy chỉ đọc, bỏ cấu hình riêng của bạn, tắt công cụ chạy lệnh",
+    execs.map((e) => e.args.join(" ")),
+  );
+  await shot("09b-codex");
+  await picker.selectOption("claude-sonnet-5-5");
+  await page.waitForSelector(`${V} .pr-model-note`);
+  const toClaudeNote = await page.locator(`${V} .pr-model-note`).innerText();
+  check(/Sonnet 5\.5.*đọc lại cả bài kèm lịch sử hỏi đáp.*Codex và Claude/.test(toClaudeNote), "Đổi về Claude: báo đọc lại bài kèm lịch sử hỏi đáp", toClaudeNote);
+  await page.locator(`${V} .pr-input`).fill("Quay lại Claude");
+  await page.keyboard.press("Enter");
+  await waitFor(async () => (await doneTurns()) >= 4, "câu trả lời của Claude sau Codex", 20000);
+  const backAnswer = await page.locator(`${V} .pr-chat .pr-turn`).last().innerText();
+  check(backAnswer.includes("lượt 1") && backAnswer.includes("tài liệu: base64"), "Claude mở phiên mới và đọc thẳng file PDF", backAnswer.slice(0, 160));
+  const chatC = JSON.parse(await readFile(join(appData, "papers", idC, "chat.json"), "utf8"));
+  const claudeBack = JSON.parse(await readFile(join(appData, "claude-workdir", "fake-sessions", `${chatC.sessionId}.json`), "utf8"));
+  check(chatC.provider === "claude" && claudeBack.history === true, "Phiên Claude mới nhận lịch sử hỏi đáp (cả các lượt của Codex)", { provider: chatC.provider, history: claudeBack.history });
+  check(!existsSync(join(codexHome, "fake-threads", `${firstExec?.id}.json`)), "Phiên Codex cũ được xóa sau khi chuyển hẳn sang Claude");
 
   // ---------- 13. PDF quá lớn ----------
   console.log("13. PDF quá lớn: chữ kèm ảnh chụp các trang");
@@ -749,6 +863,595 @@ try {
   await waitFor(async () => (await api("library")).missing === 0, "dọn dữ liệu bài mất file", 10000);
   check(!existsSync(join(appData, "papers", idD)) && !existsSync(join(appData, "papers", idC)), "“Dọn dữ liệu”: xóa hẳn dữ liệu của các bài không còn file");
   check((await api("library")).papers.length === 4, "Thư viện còn 4 bài (A, B, bài lớn, bản sao)", (await api("library")).papers.map((p) => p.fileName));
+
+  // ---------- 18. Dùng trên iPad ----------
+  // iPad giả lập bằng Edge (màn cảm ứng, User-Agent Safari trên iPad) mở cổng riêng cho iPad; cổng này chỉ nghe ở
+  // 127.0.0.1 (PAPER_READER_REMOTE_HOST) nên không mở ra mạng.
+  console.log("18. Dùng trên iPad: ghép nối bằng mã, cảm ứng, màn dọc, mạng chậm, mất kết nối, thu hồi");
+  const remotePort = await freePort();
+  const remoteBase = `http://127.0.0.1:${remotePort}`;
+  await page.locator(".rail-btn[aria-label='Cài đặt']").click();
+  await page.waitForSelector("#set-remote-section");
+  check(!(await page.locator("#set-remote").isChecked()) && !(await api("remote")).listening, "“Dùng trên iPad” mặc định tắt, chưa mở cổng nào");
+  await fetch(`${base}/api/remote`, { method: "PUT", headers: { "x-paper-reader": "1", "Content-Type": "application/json" }, body: JSON.stringify({ port: remotePort }) });
+  await page.locator("label[for=set-remote]").click();
+  await page.waitForSelector(".pair-code", { timeout: 10000 });
+  const pairCode = (await page.locator(".pair-code").innerText()).replace(/\D/g, "");
+  const remoteInfo = await api("remote");
+  check(remoteInfo.listening && remoteInfo.code === pairCode && /^\d{6}$/.test(pairCode), "Bật “Dùng trên iPad”: cổng mở, có mã ghép nối 6 số", { listening: remoteInfo.listening, same: remoteInfo.code === pairCode });
+  check(
+    (await page.locator(".pair-card svg.qr").count()) === 1 && (await page.locator(".pair-url").innerText()).includes(`127.0.0.1:${remotePort}`),
+    "Có mã QR và địa chỉ để mở trên iPad",
+    await page.locator(".pair-url").innerText(),
+  );
+  await page.locator(".pair-card").scrollIntoViewIfNeeded();
+  await shot("15-remote-settings");
+
+  const ipadUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+  const ipadContext = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, userAgent: ipadUA, locale: "vi-VN", deviceScaleFactor: 2 });
+  const ipad = await ipadContext.newPage();
+  const cdp = await ipadContext.newCDPSession(ipad);
+  const ipadErrors = [];
+  ipad.on("pageerror", (e) => ipadErrors.push(String(e)));
+  const ipadShot = (name) => ipad.screenshot({ path: join(shotsDir, `${name}.png`) });
+  const padText = (pageNo = 1) => ipad.waitForSelector(`${V} .page[data-page-number="${pageNo}"] .textLayer span`, { timeout: 30000 });
+  const padInk = () => ipad.locator(`${V} .pr-ink-path:not(.is-drawing)`).count();
+  const padScroll = () => ipad.evaluate(() => document.querySelector(".view:not(.is-hidden) .viewer-container").scrollTop);
+  /** Chờ trang hết trôi theo quán tính sau một cú vuốt (chạm lúc trang đang trôi chỉ dừng trang lại). */
+  const padSettle = async () => {
+    let last = -1;
+    for (let i = 0; i < 50; i++) {
+      const now = await padScroll();
+      if (now === last) return;
+      last = now;
+      await sleep(150);
+    }
+  };
+  const padSwipe = async (x, y, dy) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 1 }] });
+    for (let i = 1; i <= 10; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - (dy * i) / 10, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(200);
+    await padSettle();
+  };
+  const padRows = () =>
+    ipad.evaluate(() => {
+      const visible = [...document.querySelectorAll(".view:not(.is-hidden) .toolbar > *")].filter((el) => el.getBoundingClientRect().width > 0);
+      return new Set(visible.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))).size;
+    });
+
+  // Ghép nối.
+  await ipad.goto(remoteBase);
+  await ipad.waitForSelector("#code");
+  check((await ipad.locator(".lib").count()) === 0, "iPad chưa ghép nối: chỉ thấy trang nhập mã");
+  check((await fetch(`${remoteBase}/api/library`)).status === 401, "Chưa ghép nối: API của cổng iPad trả 401");
+  await ipad.locator("#code").fill(pairCode === "000000" ? "111111" : "000000");
+  await ipad.waitForSelector("#err:not([hidden])", { timeout: 5000 });
+  check(true, "Nhập sai mã: báo lỗi ngay trên trang", await ipad.locator("#err").innerText());
+  await ipad.locator("#code").fill(pairCode);
+  await ipad.waitForURL(`${remoteBase}/`);
+  await ipad.waitForSelector(`${V} .lib`, { timeout: 15000 });
+  const deviceCookie = (await ipadContext.cookies(remoteBase)).find((c) => c.name === "pr_device");
+  check(
+    deviceCookie?.httpOnly === true && deviceCookie.sameSite === "Lax" && !(await ipad.evaluate(() => document.cookie)).includes("pr_device"),
+    "Nhập đúng mã: iPad nhận cookie thiết bị (HttpOnly; SameSite=Lax để mở từ mã QR vẫn nhận ra máy), vào thẳng thư viện",
+    deviceCookie && { httpOnly: deviceCookie.httpOnly, sameSite: deviceCookie.sameSite },
+  );
+  const remoteFile = await readFile(join(appData, "remote.json"), "utf8");
+  check(!remoteFile.includes(deviceCookie.value) && /"tokenHash":\s*"[0-9a-f]{64}"/.test(remoteFile), "remote.json chỉ lưu mã băm của cookie, không lưu cookie");
+  await page.waitForFunction(() => document.querySelector(".device-list")?.textContent.includes("iPad · Safari"), null, { timeout: 10000 });
+  check(true, "Máy tính thấy ngay “iPad · Safari” trong danh sách máy đã ghép nối");
+
+  // Thư viện trên iPad: ẩn việc chỉ làm được trên máy tính, nút "⋯" thay chuột phải.
+  const padStatus = await ipad.evaluate(async () => (await fetch("/api/status")).json());
+  check(
+    padStatus.remote === true && padStatus.filePicker === false && padStatus.dataDir === "" && padStatus.settings.claudePath === "",
+    "iPad nhận trạng thái rút gọn: không có hộp thoại chọn file, không thấy đường dẫn trên máy tính",
+    { remote: padStatus.remote, filePicker: padStatus.filePicker, dataDir: padStatus.dataDir },
+  );
+  check((await ipad.locator(`${V} .lib .btn`, { hasText: "Mở thư mục" }).count()) === 0, "iPad: không có nút mở File Explorer");
+  const padCrumbs = await ipad.locator(`${V} .crumbs`).innerText();
+  check(!padCrumbs.includes(basename(workDir)), "iPad: đường dẫn chỉ có tên thư viện, không lộ thư mục trên máy tính", padCrumbs);
+  await ipad.locator(`${rowOf(idA)} .row-more`).tap();
+  const padMenu = await ipad.locator(".menu").first().innerText();
+  check(
+    padMenu.includes("Chuyển tới thư mục") && !padMenu.includes("Mở thư mục chứa file") && !/\bF2\b|\bDelete\b/.test(padMenu),
+    "Nút ⋯ cuối dòng mở menu của bài (có Chuyển tới thư mục, không có mục mở File Explorer, không hiện phím tắt)",
+    padMenu.replace(/\s+/g, " "),
+  );
+  await ipad.keyboard.press("Escape");
+
+  // Thêm PDF từ iPad (chọn file), mở bằng hai lần chạm.
+  const padPdfName = "Bài từ iPad.pdf";
+  await variant(join(workDir, padPdfName), "Widget Paper From iPad");
+  await ipad.locator(`${V} .lib input[type=file]`).setInputFiles(join(workDir, padPdfName));
+  await waitFor(async () => existsSync(join(libraryDir, padPdfName)), "tải bài từ iPad lên", 20000);
+  lib = await api("library");
+  const idPad = idOf(padPdfName);
+  await ipad.waitForSelector(rowOf(idPad), { timeout: 10000 });
+  check(true, "Thêm PDF từ iPad: file chép vào thư viện trên máy tính");
+  const padRow = ipad.locator(rowOf(idPad));
+  await padRow.tap();
+  await padRow.tap();
+  await padText();
+  check(true, "Chạm hai lần vào dòng: mở bài trong tab mới");
+  check((await ipad.locator(`${V} .pr-input`).getAttribute("placeholder")) === "Hỏi về bài báo…", "Ô hỏi trên iPad không nhắc phím Shift+Enter");
+  check(!(await ipad.locator(`${V} .toolbar .zoom-step`).first().isVisible()), "Thay nút +/− bằng chụm hai ngón");
+
+  // Chọn chữ bằng cảm ứng: khung bôi màu hiện khi vùng chọn đứng yên, ngay dưới vùng chọn.
+  await ipad.locator(`${V} .page[data-page-number="1"] .textLayer span`).first().tap();
+  await ipad.evaluate(() => {
+    const spans = [...document.querySelectorAll(".view:not(.is-hidden) .page[data-page-number='1'] .textLayer span")].filter((s) => s.textContent.trim());
+    const range = document.createRange();
+    range.setStart(spans[0].firstChild, 0);
+    const last = spans[Math.min(2, spans.length - 1)];
+    range.setEnd(last.firstChild, last.firstChild.length);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await sleep(150);
+  check((await ipad.locator(".pr-selpop").count()) === 0, "Vùng chọn còn đang đổi (kéo tay cầm): chưa hiện khung");
+  await ipad.waitForSelector(".pr-selpop", { timeout: 5000 });
+  const selPlace = await ipad.evaluate(() => ({
+    pop: document.querySelector(".pr-selpop").getBoundingClientRect().top,
+    sel: getSelection().getRangeAt(0).getBoundingClientRect().bottom,
+  }));
+  check(selPlace.pop > selPlace.sel, "Khung bôi màu nằm dưới vùng chọn (menu Sao chép của iPad ở phía trên)", selPlace);
+  await ipadShot("16-ipad-selection");
+  await ipad.locator(".pr-selpop .pr-color-dot").first().tap();
+  await waitFor(async () => (await api(`papers/${idPad}/annotations`)).items.some((a) => a.type === "highlight"), "bôi màu từ iPad", 10000);
+  check(true, "Bấm màu trên khung: bôi màu, lưu trên máy tính");
+
+  // Hỏi Claude (giả) từ iPad.
+  await ipad.locator(`${V} .pr-input`).fill("Hỏi từ iPad");
+  await ipad.keyboard.press("Enter");
+  await ipad.waitForSelector(`${V} .pr-chat .pr-turn.is-done`, { timeout: 30000 });
+  const padAnswer = await ipad.locator(`${V} .pr-chat .pr-turn.is-done`).last().innerText();
+  check(padAnswer.includes("lượt 1"), "Hỏi Claude từ iPad: nhận câu trả lời", padAnswer.slice(0, 120));
+
+  // Apple Pencil vẽ, ngón tay cuộn trang; bật "Ngón tay" thì ngón tay vẽ; tẩy rồi hoàn tác bằng nút.
+  await ipad.locator(`${V} .tool[aria-label='Vẽ tay']`).tap();
+  check(await ipad.locator(`${V} .finger-toggle`).isVisible(), "Chọn Vẽ tay trên iPad: có nút “Ngón tay”");
+  const padPage = await ipad.locator(`${V} .page[data-page-number="1"]`).boundingBox();
+  const penX = padPage.x + padPage.width * 0.3;
+  const penY = padPage.y + 300;
+  const inkBefore = await padInk();
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: penX, y: penY, pointerType: "pen" });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: penX, y: penY, button: "left", buttons: 1, clickCount: 1, pointerType: "pen" });
+  for (let i = 1; i <= 12; i++) await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: penX + i * 12, y: penY + i * 4, button: "left", buttons: 1, pointerType: "pen" });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: penX + 144, y: penY + 48, button: "left", buttons: 0, clickCount: 1, pointerType: "pen" });
+  await waitFor(async () => (await padInk()) === inkBefore + 1, "nét vẽ bằng bút", 5000);
+  const penDone = Date.now();
+  check(true, "Apple Pencil (bút) vẽ được nét");
+  const scrollBefore = await padScroll();
+  await padSwipe(penX, penY + 200, 250);
+  check((await padInk()) === inkBefore + 1 && (await padScroll()) > scrollBefore, "Ngón tay vuốt: cuộn trang, không vẽ", { scrollBefore, scrollAfter: await padScroll() });
+  await ipad.locator(`${V} .finger-toggle`).tap();
+  // Các nét vẽ liên tiếp (cách nhau dưới 2,5 giây, cùng trang, cùng màu) gộp thành một chú thích như Zotero,
+  // và Tẩy xóa cả chú thích: chờ cho nét ngón tay thành chú thích riêng.
+  await sleep(Math.max(0, 2700 - (Date.now() - penDone)));
+  const viewer = await ipad.locator(`${V} .viewer-container`).boundingBox();
+  await padSwipe(viewer.x + viewer.width * 0.4, viewer.y + viewer.height * 0.45, 150);
+  await waitFor(async () => (await padInk()) === inkBefore + 2, "nét vẽ bằng ngón tay", 5000);
+  check(true, "Bật “Ngón tay”: ngón tay vẽ, không cuộn trang");
+  await ipad.locator(`${V} .finger-toggle`).tap();
+  await ipad.locator(`${V} .tool[aria-label^='Tẩy']`).tap();
+  const padUndo = ipad.locator(`${V} .reader button[aria-label='Hoàn tác lần xóa']`);
+  check(await padUndo.isDisabled(), "Công cụ Tẩy trên iPad: có nút hoàn tác (mờ khi chưa xóa gì)");
+  const lastStroke = await ipad.locator(`${V} .pr-ink-path:not(.is-drawing)`).last().boundingBox();
+  await ipad.touchscreen.tap(lastStroke.x + lastStroke.width / 2, lastStroke.y + lastStroke.height / 2);
+  await waitFor(async () => (await padInk()) === inkBefore + 1, "tẩy nét bằng một cú chạm", 5000);
+  await padUndo.tap();
+  await waitFor(async () => (await padInk()) === inkBefore + 2, "hoàn tác lần tẩy", 5000);
+  check(true, "Chạm vào nét bằng công cụ Tẩy: xóa nét; nút hoàn tác lấy lại (iPad không có Ctrl+Z)");
+  await waitFor(async () => (await api(`papers/${idPad}/annotations`)).items.filter((a) => a.type === "ink").length === 2, "lưu nét vẽ trên máy tính", 10000);
+  check(true, "Nét vẽ trên iPad được lưu trên máy tính");
+  await ipad.locator(`${V} .tool[aria-label='Chọn chữ']`).tap();
+
+  // Chụm hai ngón để phóng to.
+  const scaleOf = () => ipad.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".view:not(.is-hidden) .pdfViewer")).getPropertyValue("--scale-factor")));
+  const scaleBefore = await scaleOf();
+  const pinchX = viewer.x + viewer.width / 2;
+  const pinchY = viewer.y + viewer.height / 2;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: pinchX - 40, y: pinchY, id: 1 }, { x: pinchX + 40, y: pinchY, id: 2 }] });
+  for (let i = 1; i <= 10; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: pinchX - 40 - i * 6, y: pinchY, id: 1 }, { x: pinchX + 40 + i * 6, y: pinchY, id: 2 }] });
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await waitFor(async () => (await scaleOf()) > scaleBefore * 1.5, "phóng to bằng hai ngón", 5000);
+  check(true, "Chụm hai ngón: phóng to trang PDF", { scaleBefore, scaleAfter: await scaleOf() });
+  await ipad.locator(`${V} .zoom-select`).selectOption("page-width");
+  // Nằm ngang 1180px: nút Xuất chỉ còn biểu tượng, nút Cài đặt nằm ở cột trái, nên thanh công cụ không tràn sang hàng hai.
+  check((await padRows()) === 1, "iPad nằm ngang: thanh công cụ của tab đọc vừa một hàng", { rows: await padRows() });
+
+  // Codex trên iPad: ảnh trang nhỏ hơn để gửi lên máy tính nhanh hơn.
+  await ipad.locator(`${V} .pr-model-select`).selectOption("codex:gpt-fake-mini");
+  // Dòng nhắc đổi sang Codex dài, xuống dòng: ô chọn model vẫn đủ rộng, không nằm đè lên chữ.
+  await ipad.waitForSelector(`${V} .pr-model-note`, { timeout: 5000 });
+  const modelRow = await ipad.evaluate(() => {
+    const row = document.querySelector(".view:not(.is-hidden) .pr-model-row");
+    const select = row.querySelector(".pr-model-select").getBoundingClientRect();
+    const note = row.querySelector(".pr-model-note").getBoundingClientRect();
+    return { selectRight: Math.round(select.right), noteLeft: Math.round(note.left), selectWidth: Math.round(select.width), noteLines: Math.round(note.height / 16) };
+  });
+  check(modelRow.selectWidth > 80 && modelRow.selectRight <= modelRow.noteLeft, "Dòng nhắc đổi model không đè lên ô chọn model", modelRow);
+  await ipad.locator(`${V} .pr-input`).fill("Hỏi Codex từ iPad");
+  await ipad.keyboard.press("Enter");
+  await waitFor(async () => (await ipad.locator(`${V} .pr-chat .pr-turn.is-done`).count()) >= 2, "Codex trả lời trên iPad", 40000);
+  const padImages = await api(`papers/${idPad}/page-images`);
+  const padExec = (await codexCalls()).at(-1);
+  check(
+    padImages.longEdge === 1000 && padImages.pages.join() === "1,2,3" && padExec?.images.length === 3,
+    "Hỏi Codex từ iPad: ảnh 3 trang cỡ 1000px (máy tính dùng 1200px)",
+    { longEdge: padImages.longEdge, images: padExec?.images.length },
+  );
+
+  // Màn dọc: các cột bên thành ngăn kéo.
+  await ipad.setViewportSize({ width: 820, height: 1180 });
+  await waitFor(async () => (await ipad.locator(`${V} .reader .sidebar`).count()) === 0, "màn dọc: thanh bên tự đóng", 5000);
+  check((await padRows()) <= 2, "Màn dọc: thanh công cụ gọn trong hai hàng", await padRows());
+  await ipad.locator(`${V} .reader button[aria-label='Hiện thanh bên']`).tap();
+  const drawer = await ipad.locator(`${V} .reader .sidebar`).evaluate((el) => ({ position: getComputedStyle(el).position, width: el.getBoundingClientRect().width }));
+  check(drawer.position === "absolute" && drawer.width < 820, "Màn dọc: thanh bên (hỏi đáp, chú thích) là ngăn kéo phủ lên PDF", drawer);
+  await ipadShot("17-ipad-reader-portrait");
+  await ipad.locator(`${V} .reader button[aria-label='Ẩn thanh bên']`).tap();
+  await ipad.locator(".tab.is-home").tap();
+  await ipad.waitForSelector(`${V} .lib`);
+  check(!(await ipad.locator(`${V} .lib > .tree`).isVisible()), "Màn dọc: cây thư mục ẩn, mở bằng nút");
+  await ipad.locator(`${V} .lib .drawer-toggle`).tap();
+  await ipad.locator(`${V} .lib > .tree`).waitFor({ state: "visible", timeout: 5000 });
+  await ipad.locator(`${V} .lib .tree-item`, { hasText: folderName }).first().tap();
+  await ipad.locator(`${V} .lib > .tree`).waitFor({ state: "hidden", timeout: 5000 });
+  check((await ipad.locator(`${V} .lib h1`).innerText()).includes(folderName), "Chọn thư mục trong ngăn kéo: mở thư mục đó, ngăn kéo tự đóng");
+  await ipadShot("18-ipad-library-portrait");
+  await ipad.locator(".rail-btn[aria-label='Đồ thị']").tap();
+  await ipad.waitForSelector(".graph-screen", { timeout: 15000 });
+  check(!(await ipad.locator(".graph-screen > .graph-side").isVisible()), "Màn dọc: khung chi tiết của đồ thị ẩn");
+  await ipad.locator(".graph-screen .graph-tools .drawer-toggle").tap();
+  await ipad.locator(".graph-screen > .graph-side").waitFor({ state: "visible", timeout: 5000 });
+  check((await ipad.locator(".graph-side .detail-hint").innerText()).includes("Chụm hai ngón"), "Đồ thị: hướng dẫn dành cho cảm ứng");
+  await ipad.locator(".graph-screen .drawer-close").tap();
+  await ipad.locator(".graph-screen > .graph-side").waitFor({ state: "hidden", timeout: 5000 });
+  check(true, "Đồ thị: ngăn kéo chi tiết mở, đóng được");
+  await ipad.locator(".rail-btn[aria-label='Cài đặt']").tap();
+  await ipad.waitForSelector(".settings");
+  check(
+    (await ipad.locator("#set-remote-section").count()) === 0 && (await ipad.locator(".settings input[type=text], .settings input:not([type])").evaluateAll((els) => els.filter((e) => /claude|codex|path/i.test(e.id)).length)) === 0,
+    "Cài đặt trên iPad: không có mục Dùng trên iPad, không có ô đường dẫn chương trình",
+  );
+
+  // Mạng chậm (giả lập 3G, ~250 KB/s): trang đầu của bài 18 MB hiện trước khi tải xong cả file.
+  await ipad.setViewportSize({ width: 1180, height: 820 });
+  await ipad.locator(".rail-btn[aria-label='Đọc báo']").tap();
+  await ipad.locator(".tab.is-home").tap();
+  await ipad.locator(`${V} .lib .tree-item`, { hasText: "Tất cả bài" }).first().tap();
+  const bigRec = (await api("library")).papers.find((p) => p.id === idBig);
+  const bigSize = statSync(join(libraryDir, bigRec.folder, bigRec.fileName)).size;
+  const pdfStatuses = [];
+  ipad.on("response", (r) => r.url().includes(`/api/papers/${idBig}/pdf`) && pdfStatuses.push(r.status()));
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: 250 * 1024, uploadThroughput: 64 * 1024 });
+  const bigRow = ipad.locator(rowOf(idBig));
+  const openedAt = Date.now();
+  await bigRow.tap();
+  await bigRow.tap();
+  await ipad.waitForSelector(`${V} .page[data-page-number="1"] .textLayer span`, { timeout: 60000 });
+  const firstPageMs = Date.now() - openedAt;
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  const fullMs = (bigSize / (250 * 1024)) * 1000;
+  check(
+    pdfStatuses.includes(206) && firstPageMs < fullMs / 3,
+    "Mạng chậm: trang 1 của bài 18 MB hiện trước khi tải xong cả file (PDF tải từng phần)",
+    { firstPageS: Math.round(firstPageMs / 1000), fullDownloadS: Math.round(fullMs / 1000), statuses: [...new Set(pdfStatuses)] },
+  );
+
+  // Máy tính tắt "Dùng trên iPad" (như khi tắt máy): iPad báo mất kết nối; bật lại thì tự nối lại.
+  await page.locator("label[for=set-remote]").click();
+  await waitFor(async () => !(await api("remote")).listening, "đóng cổng iPad", 10000);
+  check(await fetch(`${remoteBase}/api/ping`).then(() => false, () => true), "Tắt “Dùng trên iPad”: cổng cho iPad đóng hẳn");
+  await ipad.waitForSelector(".conn-banner", { timeout: 15000 });
+  check((await ipad.locator(".conn-banner").innerText()).includes("Mất kết nối với máy tính"), "iPad hiện dải báo mất kết nối với máy tính");
+  await ipadShot("19-ipad-connection-lost");
+  await page.locator("label[for=set-remote]").click();
+  await ipad.waitForSelector(".conn-banner", { state: "detached", timeout: 20000 });
+  check((await ipad.locator("#code").count()) === 0 && (await ipad.locator(`${V} .lib, ${V} .reader`).count()) > 0, "Bật lại: iPad tự nối lại, không phải nhập mã lại");
+
+  // Cài đặt giao diện lưu chung trên máy tính: đổi theme, ngôn ngữ ở máy tính thì iPad đổi theo ngay.
+  await put("settings", { theme: "dark" });
+  await until(ipad, () => document.documentElement.dataset.theme === "dark", "iPad đổi sang theme Tối", 10000);
+  const padBar = await ipad.evaluate(() => ({
+    color: document.querySelector('meta[name="theme-color"]').getAttribute("content"),
+    style: document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').getAttribute("content"),
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+  }));
+  check(padBar.color === "#23221f" && padBar.style === "black" && padBar.scheme === "dark", "Đổi theme Tối trên máy tính: iPad đổi theo ngay, thanh trạng thái tối", padBar);
+  await sleep(400);
+  await ipadShot("20-ipad-dark");
+  await put("settings", { pdfPageTone: true });
+  await until(ipad, () => document.documentElement.dataset.pageTone === "dark", "iPad làm tối trang PDF", 10000);
+  await sleep(400);
+  await ipadShot("21-ipad-dark-pages");
+  await put("settings", { uiLanguage: "en" });
+  await until(
+    ipad,
+    () => document.documentElement.lang === "en" && document.documentElement.dataset.theme === "dark" && !!document.querySelector(".rail-btn[aria-label='Reading']"),
+    "iPad tải lại bằng tiếng Anh",
+    30000,
+  );
+  check(true, "Đổi sang English trên máy tính: iPad tự tải lại bằng tiếng Anh, vẫn theme Tối");
+  await put("settings", { uiLanguage: "vi", theme: "light", pdfPageTone: false });
+  await until(
+    ipad,
+    () => document.documentElement.lang === "vi" && document.documentElement.dataset.theme === "light" && !!document.querySelector(".rail-btn[aria-label='Đọc báo']"),
+    "iPad về tiếng Việt, theme Sáng",
+    30000,
+  );
+  await until(page, () => document.documentElement.lang === "vi" && !!document.querySelector(".settings .device-list"), "máy tính về tiếng Việt", 30000);
+  check(true, "Đổi lại trên máy tính: iPad về tiếng Việt, theme Sáng");
+
+  // Thu hồi trên máy tính: iPad quay về trang nhập mã.
+  await page.locator(".device-list li", { hasText: "iPad · Safari" }).getByRole("button", { name: "Thu hồi" }).click();
+  await ipad.waitForSelector("#code", { timeout: 15000 });
+  check(true, "Thu hồi trên máy tính: iPad quay về trang nhập mã");
+  check((await ipad.evaluate(async () => (await fetch("/api/library")).status)) === 401, "Cookie đã thu hồi không dùng được nữa (401)");
+  check((await api("remote")).devices.length === 0, "Danh sách máy đã ghép nối trống");
+  await page.locator("label[for=set-remote]").click();
+  await waitFor(async () => !(await api("remote")).enabled, "tắt Dùng trên iPad", 10000);
+  check(ipadErrors.length === 0, "iPad: không có lỗi JavaScript", ipadErrors);
+  await ipadContext.close();
+
+  // ---------- 19. Giao diện và ngôn ngữ ----------
+  console.log("19. Giao diện: theme, màu nhấn, làm tối trang PDF; giao diện tiếng Anh");
+  const look = () =>
+    page.evaluate(() => {
+      const root = document.documentElement;
+      return {
+        theme: root.dataset.theme ?? null,
+        accent: root.dataset.accent ?? null,
+        tone: root.dataset.pageTone ?? null,
+        lang: root.lang,
+        scheme: getComputedStyle(root).colorScheme,
+        rail: getComputedStyle(document.querySelector(".rail")).backgroundColor,
+        canvas: getComputedStyle(document.body).backgroundColor,
+      };
+    });
+  /** Độ sáng (0..1) của màu "rgb(r, g, b)". */
+  const brightness = (rgb) => {
+    const [r, g, b] = rgb.match(/[\d.]+/g).map(Number);
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  };
+  const VIETNAMESE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+  /** Các dòng còn chữ tiếng Việt sau khi bỏ dữ liệu của người dùng (tên bài, tên file, tên thư mục, đường dẫn). */
+  async function vietnameseLines(selector) {
+    const lib = await api("library");
+    const data = [libraryDir, libraryDir.split(/[\\/]/).pop(), "Tiếng Việt", ...lib.papers.flatMap((p) => [p.title, p.fileName, p.folder]), ...lib.folders]
+      .filter(Boolean)
+      .flatMap((d) => [d, ...String(d).split("/")])
+      .sort((a, b) => b.length - a.length);
+    const texts = await page.locator(selector).evaluateAll((els) => els.map((el) => el.innerText));
+    return texts
+      .join("\n")
+      .split("\n")
+      .map((line) => data.reduce((rest, d) => rest.split(d).join(""), line))
+      .filter((line) => VIETNAMESE.test(line));
+  }
+  const themeCard = (theme) => page.locator(".settings .theme-card", { has: page.locator(`input[value="${theme}"]`) });
+  const savedSettings = async () => JSON.parse(await readFile(join(appData, "settings.json"), "utf8"));
+  async function openPaper(id) {
+    await page.locator(".rail-btn[aria-label='Đọc báo'], .rail-btn[aria-label='Reading']").click();
+    if (await page.locator(tabOf(id)).count()) await page.locator(tabOf(id)).click();
+    else {
+      await page.locator(".tab.is-home").click();
+      await page.locator(`${V} .tree-item`).first().click();
+      await page.locator(rowOf(id)).dblclick();
+    }
+    await waitText();
+  }
+  /** Ảnh thư viện, tab đọc, đồ thị, cài đặt ở theme đang chọn. */
+  async function shootScreens(name) {
+    await page.locator(".rail-btn[aria-label='Đọc báo']").click();
+    await page.locator(".tab.is-home").click();
+    await tree("Tất cả bài").click();
+    await page.locator(rowOf(idA)).click();
+    await sleep(300);
+    await shot(`22-${name}-library`);
+    await openPaper(idA);
+    await sleep(300);
+    await shot(`22-${name}-reader`);
+    await page.locator(".rail-btn[aria-label='Đồ thị']").click();
+    await page.waitForSelector(".graph-screen canvas");
+    await sleep(900);
+    await shot(`22-${name}-graph`);
+    await page.locator(".rail-btn[aria-label='Cài đặt']").click();
+    await page.waitForSelector(".settings #set-appearance");
+    await shot(`22-${name}-settings`);
+  }
+
+  await page.locator(".rail-btn[aria-label='Cài đặt']").click();
+  await page.waitForSelector(".settings #set-appearance");
+  check((await page.locator(".settings .set-section").first().getAttribute("aria-labelledby")) === "set-appearance", "Cài đặt: mục Giao diện nằm đầu trang");
+  const initialLook = await look();
+  check(
+    initialLook.theme === "light" && initialLook.accent === "yellow" && initialLook.tone === null && initialLook.scheme === "light" && initialLook.rail === "rgb(255, 210, 63)" && initialLook.canvas === "rgb(255, 255, 255)",
+    "Mặc định: theme Sáng, màu nhấn vàng, y như trước",
+    initialLook,
+  );
+  check(
+    (await page.locator(".settings input[name=pr-theme]:checked").getAttribute("value")) === "light" &&
+      (await page.locator(".settings input[name=pr-accent]:checked").getAttribute("value")) === "yellow" &&
+      (await page.locator("#set-page-tone").count()) === 0,
+    "Theme Sáng: đánh dấu đúng theme và màu nhấn đang dùng; không có công tắc trang PDF",
+  );
+
+  for (const [theme, label] of [["dark", "Tối"], ["sepia", "Giấy ngà"], ["contrast", "Tương phản cao"]]) {
+    await themeCard(theme).click();
+    await waitFor(async () => (await look()).theme === theme && (await savedSettings()).theme === theme, `đổi sang theme ${label}`, 5000);
+    const now = await look();
+    const dark = theme === "dark";
+    check(
+      now.scheme === (dark ? "dark" : "light") && (dark ? brightness(now.canvas) < 0.15 : brightness(now.canvas) > 0.9),
+      `Theme ${label}: đổi ngay, lưu vào cài đặt, color-scheme ${dark ? "dark" : "light"}`,
+      now,
+    );
+    await shootScreens(theme);
+  }
+
+  // Màu nhấn: cột icon đổi theo (theme Tối dùng bản đậm của màu nhấn cho đỡ chói).
+  await themeCard("light").click();
+  await page.locator(".settings .accent-swatch[data-accent=pink]").click();
+  await waitFor(async () => (await look()).accent === "pink" && (await savedSettings()).accent === "pink", "đổi màu nhấn hồng", 5000);
+  check((await look()).rail === "rgb(255, 143, 184)", "Màu nhấn hồng: cột icon đổi màu ngay", await look());
+  await themeCard("dark").click();
+  await waitFor(async () => (await look()).theme === "dark", "theme Tối với màu hồng", 5000);
+  check((await look()).rail === "rgb(224, 122, 159)", "Theme Tối + màu hồng: cột icon dùng bản đậm", await look());
+  await page.locator(".settings .accent-swatch[data-accent=yellow]").click();
+  await waitFor(async () => (await look()).accent === "yellow", "trả lại màu vàng", 5000);
+
+  // Làm tối trang PDF (theme Tối): chỉ đổi cách hiển thị; ảnh trang gửi cho AI vẫn là trang giấy trắng.
+  check((await page.locator("#set-page-tone").count()) === 1 && !(await page.locator("#set-page-tone").isChecked()), "Theme Tối: có công tắc Làm tối trang PDF, mặc định tắt");
+  await page.locator("label.toggle[for='set-page-tone']").click();
+  await waitFor(async () => (await look()).tone === "dark" && (await savedSettings()).pdfPageTone === true, "bật làm tối trang PDF", 5000);
+  await openPaper(idDup);
+  const pageFilter = await page.locator(`${V} .page[data-page-number="1"]`).evaluate((el) => getComputedStyle(el).filter);
+  check(pageFilter.includes("invert"), "Làm tối trang PDF: trang trên màn hình được đảo sáng tối", pageFilter);
+  await page.locator(`${V} .pr-model-select`).selectOption("codex:gpt-fake-mini");
+  await page.locator(`${V} .pr-input`).fill("Hỏi Codex khi đang làm tối trang");
+  await page.keyboard.press("Enter");
+  await waitFor(async () => (await doneTurns()) >= 1, "Codex trả lời khi đang làm tối trang", 40000);
+  await sleep(300);
+  await shot("22-dark-pages-reader");
+  const dupImages = await api(`papers/${idDup}/page-images`);
+  const imageBrightness = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/jpeg;base64,${b64}`;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    return sum / (data.length / 4) / 255;
+  }, (await readFile(join(appData, "papers", idDup, "page-images", "p0001.jpg"))).toString("base64"));
+  check(
+    dupImages.longEdge === 1200 && dupImages.pages.join() === "1,2,3" && imageBrightness > 0.85,
+    "Ảnh trang gửi cho Codex vẫn là trang giấy trắng (không dính bộ lọc làm tối)",
+    { longEdge: dupImages.longEdge, pages: dupImages.pages, brightness: Math.round(imageBrightness * 100) / 100 },
+  );
+
+  // Mở lại app ở theme Tối: <html> đã mang theme Tối trước khi mã của app chạy (không nháy trắng).
+  await page.addInitScript(() => {
+    new MutationObserver((_records, observer) => {
+      if (!document.body) return;
+      window.__themeAtBody = document.documentElement.dataset.theme ?? null;
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await waitText();
+  check((await page.evaluate(() => window.__themeAtBody)) === "dark", "Tải lại trang: theme Tối có ngay từ đầu, trước khi mã của app chạy (không nháy trắng)");
+
+  // Giấy ngà: trang PDF màu giấy ngà.
+  await page.locator(".rail-btn[aria-label='Cài đặt']").click();
+  await themeCard("sepia").click();
+  await waitFor(async () => (await look()).theme === "sepia", "theme Giấy ngà", 5000);
+  check((await look()).tone === "sepia" && (await page.locator("#set-page-tone").isChecked()), "Giấy ngà: công tắc trang PDF dùng chung, trang có tông giấy ngà");
+  await openPaper(idA);
+  const sepiaLayer = await page.locator(`${V} .page[data-page-number="1"]`).evaluate((el) => getComputedStyle(el, "::before").backgroundColor);
+  check(sepiaLayer === "rgb(244, 232, 207)", "Giấy ngà: lớp tông màu giấy phủ lên trang", sepiaLayer);
+  await sleep(300);
+  await shot("22-sepia-pages-reader");
+  await page.locator(".rail-btn[aria-label='Cài đặt']").click();
+  await page.locator("label.toggle[for='set-page-tone']").click();
+  await themeCard("light").click();
+  await waitFor(async () => {
+    const s = await savedSettings();
+    return (await look()).theme === "light" && s.theme === "light" && s.pdfPageTone === false;
+  }, "về theme Sáng", 5000);
+
+  // Tiếng Anh: chọn English, trang tải lại; giao diện, thông báo của máy chủ, trang ghép nối, file Markdown đều tiếng Anh.
+  await page.locator("#set-ui-language").selectOption("en");
+  await until(page, () => document.documentElement.lang === "en" && !!document.querySelector(".settings #set-appearance"), "tải lại bằng tiếng Anh", 30000);
+  check((await savedSettings()).uiLanguage === "en" && (await savedSettings()).language === "vi", "Chọn English: lưu ngôn ngữ giao diện, ngôn ngữ trả lời của AI giữ nguyên");
+  check(
+    (await page.locator(".settings #set-appearance").innerText()).trim() === "Appearance" &&
+      (await page.locator(".rail-btn[aria-label='Reading']").count()) === 1 &&
+      (await page.locator(".rail-btn[aria-label='Graph']").count()) === 1 &&
+      (await page.locator(".rail-btn[aria-label='Settings']").count()) === 1,
+    "Giao diện tiếng Anh: cột icon, tiêu đề mục Cài đặt",
+  );
+  const settingsLeft = await vietnameseLines(".settings");
+  check(settingsLeft.length === 0, "Trang Cài đặt không còn chữ tiếng Việt (trừ dữ liệu của bạn)", settingsLeft);
+  await shot("23-en-settings");
+
+  await page.locator(".rail-btn[aria-label='Reading']").click();
+  await page.locator(".tab.is-home").click();
+  await page.waitForSelector(`${V} .lib`);
+  await page.locator(`${V} .tree-item`).first().click();
+  check((await page.locator(`${V} .lib button`, { hasText: "Add PDF" }).count()) === 1, "Thư viện: nút “Add PDF”");
+  const libraryLeft = await vietnameseLines(`${V} .lib`);
+  check(libraryLeft.length === 0, "Thư viện không còn chữ tiếng Việt (trừ dữ liệu của bạn)", libraryLeft);
+  await page.locator(rowOf(idA)).click();
+  await sleep(300);
+  await shot("23-en-library");
+
+  await openPaper(idA);
+  check(
+    (await page.locator(`${V} .toolbar .tool[aria-label='Select text']`).count()) === 1 &&
+      (await page.locator(`${V} .pr-input`).getAttribute("placeholder")) === "Ask about the paper… (Enter to send, Shift+Enter for a new line)",
+    "Tab đọc: công cụ trên thanh đọc và ô hỏi bằng tiếng Anh",
+  );
+  const readerLeft = await vietnameseLines(`${V} .toolbar, ${V} .sidebar-tabs, ${V} .pr-chat-input`);
+  check(readerLeft.length === 0, "Thanh công cụ, các tab bên, khung hỏi không còn chữ tiếng Việt", readerLeft);
+  await shot("23-en-reader");
+  await page.locator(`${V} .toolbar [aria-label="Export and file options"]`).click();
+  const [enDownload] = await Promise.all([page.waitForEvent("download"), menuItem("Markdown: summary + annotations").click()]);
+  const enMdPath = join(workDir, "exported-en.md");
+  await enDownload.saveAs(enMdPath);
+  const enMd = await readFile(enMdPath, "utf8");
+  check(
+    enDownload.suggestedFilename().endsWith(" - notes.md") && enMd.includes("Exported from Paper Reader on") && enMd.includes("## Annotations (") && enMd.includes("### Page ") && !enMd.includes("### Trang "),
+    "File Markdown xuất ra bằng tiếng Anh (tên file, tiêu đề các phần)",
+    { file: enDownload.suggestedFilename(), head: enMd.slice(0, 300) },
+  );
+
+  await page.locator(".rail-btn[aria-label='Graph']").click();
+  await page.waitForSelector(".graph-screen canvas");
+  const graphLeft = await vietnameseLines(".graph-screen .graph-tools");
+  check(graphLeft.length === 0, "Màn hình Đồ thị: thanh công cụ không còn chữ tiếng Việt", graphLeft);
+  await sleep(600);
+  await shot("23-en-graph");
+
+  const enError = (await (await fetch(`${base}/api/papers/bad!id/pdf`)).json()).error;
+  check(enError === "Invalid paper ID.", "Thông báo lỗi của máy chủ bằng tiếng Anh", enError);
+  await page.locator(".rail-btn[aria-label='Settings']").click();
+  await page.locator("label[for=set-remote]").click();
+  await waitFor(async () => (await api("remote")).listening, "mở cổng iPad", 10000);
+  const pairHtml = await (await fetch(`${remoteBase}/`)).text();
+  check(
+    pairHtml.includes('<html lang="en"') && pairHtml.includes("Pair this device with your computer") && !VIETNAMESE.test(pairHtml),
+    "Trang ghép nối iPad bằng tiếng Anh",
+  );
+  await page.waitForSelector(".settings .pair-meta", { timeout: 10000 });
+  const remoteLeft = await vietnameseLines(".settings");
+  check(remoteLeft.length === 0, "Mục Use on iPad (đang bật) không còn chữ tiếng Việt", remoteLeft);
+  await page.locator(".settings .pair-card").scrollIntoViewIfNeeded();
+  await sleep(300);
+  await shot("23-en-settings-remote");
+  await page.locator("label[for=set-remote]").click();
+  await waitFor(async () => !(await api("remote")).enabled, "tắt Dùng trên iPad", 10000);
+
+  // Đổi lại Tiếng Việt.
+  await page.locator("#set-ui-language").selectOption("vi");
+  await until(page, () => document.documentElement.lang === "vi" && !!document.querySelector(".settings #set-appearance"), "tải lại bằng tiếng Việt", 30000);
+  check(
+    (await page.locator(".settings #set-appearance").innerText()).trim() === "Giao diện" &&
+      (await page.locator(".rail-btn[aria-label='Đọc báo']").count()) === 1 &&
+      (await (await fetch(`${base}/api/papers/bad!id/pdf`)).json()).error === "Mã bài báo không hợp lệ.",
+    "Đổi lại Tiếng Việt: giao diện và thông báo của máy chủ về tiếng Việt",
+  );
 
   check(pageErrors.length === 0, "Không có lỗi JavaScript trên trang", pageErrors);
   check(consoleErrors.length === 0, "Không có lỗi trong console", consoleErrors);

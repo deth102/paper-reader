@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { t } from "../shared/i18n.ts";
 import { buildAnnotationUpdate, loadPdfForAnnotations, readOurAnnotations, textBoxAppearanceKey } from "../shared/pdfAnnotations.ts";
 import type { Annotation, AnnotationsFile, AnnotationsResponse, EmbedStatus } from "../shared/types.ts";
 import { RequestError } from "./errors.ts";
@@ -71,8 +72,6 @@ export interface EmbedOptions {
 
 const ANNOTATION_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const LOCKED_MESSAGE =
-  "File PDF đang được mở trong ứng dụng khác (ví dụ Foxit, Acrobat) nên chưa ghi chú thích vào được.";
 
 class FileChangedError extends Error {}
 
@@ -243,9 +242,9 @@ export class EmbedService {
   }
 
   async saveAppearance(id: string, annotationId: string, key: string, png: Uint8Array): Promise<void> {
-    if (!ANNOTATION_ID_RE.test(annotationId)) throw new RequestError("Mã chú thích không hợp lệ.");
-    if (!/^[A-Za-z0-9-]{1,40}$/.test(key)) throw new RequestError("Khóa ảnh không hợp lệ.");
-    if (png.length < 8 || PNG_SIGNATURE.some((b, i) => png[i] !== b)) throw new RequestError("Ảnh ô chữ không phải PNG.");
+    if (!ANNOTATION_ID_RE.test(annotationId)) throw new RequestError(t("Mã chú thích không hợp lệ."));
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(key)) throw new RequestError(t("Khóa ảnh không hợp lệ."));
+    if (png.length < 8 || PNG_SIGNATURE.some((b, i) => png[i] !== b)) throw new RequestError(t("Ảnh ô chữ không phải PNG."));
     await this.#lock(`appearances:${id}`, async () => {
       const dir = this.#appearanceDir(id);
       await mkdir(dir, { recursive: true });
@@ -455,7 +454,7 @@ export class EmbedService {
     if (!settings.embedAnnotations && !disabled) return;
     const pdfPath = await this.#library.pdfPath(id);
     if (!pdfPath) {
-      await this.#fail(id, job, "error", "Không tìm thấy file PDF (có thể đã bị xóa hoặc chuyển chỗ).");
+      await this.#fail(id, job, "error", t("Không tìm thấy file PDF (có thể đã bị xóa hoặc chuyển chỗ)."));
       return;
     }
     const target = await realpath(pdfPath).catch(() => pdfPath);
@@ -546,9 +545,9 @@ export class EmbedService {
   async #handleError(id: string, job: Job, target: string, error: unknown): Promise<void> {
     const code = errnoCode(error);
     if (code === "encrypted") {
-      await this.#fail(id, job, "unsupported", "File PDF này được mã hóa (có mật khẩu hoặc giới hạn quyền) nên không ghi chú thích vào được.");
+      await this.#fail(id, job, "unsupported", t("File PDF này được mã hóa (có mật khẩu hoặc giới hạn quyền) nên không ghi chú thích vào được."));
     } else if (code === "unsupported") {
-      await this.#fail(id, job, "unsupported", `${(error as Error).message} Không ghi chú thích vào file này được.`);
+      await this.#fail(id, job, "unsupported", t("{reason} Không ghi chú thích vào file này được.", { reason: (error as Error).message }));
     } else if (error instanceof FileChangedError) {
       // Ứng dụng khác vừa ghi file: đọc lại rồi thử lần nữa.
       if (job.retries++ < this.#maxRetries) this.schedule(id, 500);
@@ -560,27 +559,27 @@ export class EmbedService {
         // Bỏ qua.
       }
       if (readOnly) {
-        await this.#fail(id, job, "error", "File PDF đang ở chế độ chỉ đọc (read-only) nên không ghi chú thích vào được.");
+        await this.#fail(id, job, "error", t("File PDF đang ở chế độ chỉ đọc (read-only) nên không ghi chú thích vào được."));
       } else if (job.retries < this.#maxRetries) {
         job.retries++;
-        await this.#fail(id, job, "error", `${LOCKED_MESSAGE} Paper Reader sẽ tự thử lại.`);
+        await this.#fail(id, job, "error", t("File PDF đang được mở trong ứng dụng khác (ví dụ Foxit, Acrobat) nên chưa ghi chú thích vào được. Paper Reader sẽ tự thử lại."));
         job.retryTimer = setTimeout(() => {
           job.retryTimer = undefined;
           void this.#enqueue(id);
         }, this.#retryMs);
         job.retryTimer.unref?.();
       } else {
-        await this.#fail(id, job, "error", `${LOCKED_MESSAGE} Hãy đóng file ở ứng dụng kia; chú thích sẽ được ghi ở lần sửa tiếp theo hoặc khi mở lại bài.`);
+        await this.#fail(id, job, "error", t("File PDF đang được mở trong ứng dụng khác (ví dụ Foxit, Acrobat) nên chưa ghi chú thích vào được. Hãy đóng file ở ứng dụng kia; chú thích sẽ được ghi ở lần sửa tiếp theo hoặc khi mở lại bài."));
       }
     } else if (code === "ENOENT") {
-      await this.#fail(id, job, "error", "Không tìm thấy file PDF (có thể đã bị xóa hoặc chuyển chỗ).");
+      await this.#fail(id, job, "error", t("Không tìm thấy file PDF (có thể đã bị xóa hoặc chuyển chỗ)."));
     } else if (code === "ENOSPC") {
-      await this.#fail(id, job, "error", "Ổ đĩa đã đầy nên không ghi chú thích vào file PDF được.");
+      await this.#fail(id, job, "error", t("Ổ đĩa đã đầy nên không ghi chú thích vào file PDF được."));
     } else if (code) {
-      await this.#fail(id, job, "error", `Không ghi chú thích vào file PDF được (${code}).`);
+      await this.#fail(id, job, "error", t("Không ghi chú thích vào file PDF được ({code}).", { code }));
     } else {
       console.error(error);
-      await this.#fail(id, job, "unsupported", "Paper Reader chưa đọc được cấu trúc của file PDF này nên không ghi chú thích vào được.");
+      await this.#fail(id, job, "unsupported", t("Paper Reader chưa đọc được cấu trúc của file PDF này nên không ghi chú thích vào được."));
     }
   }
 

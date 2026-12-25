@@ -1,15 +1,47 @@
 /*
  * Paper Reader: giao diện theo hướng "Bút dạ quang" (xem DESIGN.md).
- * Nền trắng ấm, chữ mực đen, một điểm nhấn vàng bút dạ quang (cột icon, dòng đang chọn, chip trích dẫn).
+ * Nền trắng ấm, chữ mực đen, một điểm nhấn bút dạ quang (cột icon, dòng đang chọn, chip trích dẫn).
+ * Bốn theme (Sáng, Tối, Giấy ngà, Tương phản cao) và sáu màu nhấn: chỉ ánh xạ lại các biến màu theo vai trò ở đầu file.
  */
 
-:root {
+/*
+ * Màu nhấn ("bút dạ quang") đang chọn: mặc định vàng; các màu khác ở :root[data-accent="…"] (cuối mục này).
+ * Mỗi theme ánh xạ các giá trị gốc này vào vai trò (cột icon, dòng đang chọn, chip trích dẫn, bôi đen chữ).
+ * Ô chọn màu trong Cài đặt (.accent-swatch[data-accent]) dùng chung các khối này.
+ */
+:root,
+.accent-swatch[data-accent="yellow"] {
+  --hl: #ffd23f;
+  --hl-strong: #d9ad2b;
+  --hl-tint: #fff3b0;
+  --hl-line: #ecd77a;
+  --hl-hover: #ffe98a;
+  --hl-text-sel: #ffe27a;
+  --hl-dark-tint: #3e361c;
+  --hl-dark-line: #6b5b22;
+  --hl-dark-hover: #54491f;
+}
+
+/*
+ * Theme Sáng (mặc định). Các theme khác chỉ ánh xạ lại các biến này; hình xem trước theme trong Cài đặt
+ * (.theme-preview[data-theme]) dùng chung các khối theme.
+ */
+:root,
+.theme-preview {
   /* Mặt nền */
   --canvas: #ffffff;
   --panel: #f6f5f1;
   --tabs-bg: #f6f5f1;
   --viewer-bg: #e5e3dc;
-  /* Chữ (đều đạt tỉ lệ tương phản ≥ 4,5:1 trên --canvas và --panel) */
+  /* Mục đang chọn nổi trên khung bên (cây thư mục, nút chuyển hai mục) */
+  --raised: #ffffff;
+  /* Menu, khung nổi (popup chọn chữ, chú thích) */
+  --pop: #ffffff;
+  --pop-line: #e7e5de;
+  --pop-hover: #f6f5f1;
+  --pop-btn: #f6f5f1;
+  --pop-btn-hover: #ebe9e3;
+  /* Chữ (đều đạt tỉ lệ tương phản ≥ 4,5:1 trên --canvas và --panel; test/themes.test.ts kiểm tra mọi theme) */
   --text: #1d1d1b;
   --text-2: #5c5a53;
   --text-3: #6d6a62;
@@ -18,31 +50,85 @@
   --line-2: #efede7;
   --line-strong: #d3d0c6;
   /* Cột icon */
-  --rail-bg: #ffd23f;
+  --rail-bg: var(--hl);
   --rail-fg: #2a2720;
   --rail-active-bg: #1d1d1b;
-  --rail-active-fg: #ffd23f;
+  --rail-active-fg: var(--hl);
   /* Chọn, nhấn, nút */
-  --sel: #fff3b0;
-  --sel-line: #ecd77a;
+  --sel: var(--hl-tint);
+  --sel-line: var(--hl-line);
+  --sel-hover: var(--hl-hover);
+  --text-sel: var(--hl-text-sel);
   --accent: #1d1d1b;
   --accent-hover: #34332f;
+  --accent-press: #000000;
   --accent-text: #ffffff;
+  /* Công cụ đang chọn (thanh công cụ của tab đọc) */
+  --active-bg: #1d1d1b;
+  --active-fg: var(--hl);
   --focus: #1d1d1b;
+  --focus-width: 2px;
   --btn-bg: #ffffff;
   --btn-line: #dcd9d0;
+  --btn-hover-bg: #f3f2ee;
+  --btn-hover-line: #cfccc2;
+  --btn-press-bg: #ebe9e3;
   --hover: rgba(29, 29, 27, 0.06);
   --press: rgba(29, 29, 27, 0.1);
+  --hover-solid: #faf9f6;
+  --row-hover: rgba(0, 0, 0, 0.045);
+  --tint-soft: rgba(0, 0, 0, 0.03);
+  --code-tint: rgba(0, 0, 0, 0.05);
+  --dash-hover: #b9b5aa;
+  --th-bg: #fbfaf7;
+  --code-bg: #f1f0eb;
+  --pre-bg: #f7f6f2;
+  --toggle-off: #8f8b80;
+  --toggle-thumb: #ffffff;
+  --toggle-thumb-on: #ffffff;
+  --dot-ring: rgba(0, 0, 0, 0.25);
+  --scroll-thumb: #cdcac0;
+  --scroll-thumb-hover: #aeaa9f;
+  --scrim: rgba(29, 29, 27, 0.18);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%235c5a53' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   /* Trạng thái */
   --danger: #b42318;
   --danger-bg: #fdf3f1;
+  --danger-bg-2: #fdecea;
   --danger-line: #f0cbc4;
+  --danger-line-hover: #e6a69d;
+  --danger-strong: #7e1f14;
+  --danger-solid: #b42318;
+  --danger-solid-hover: #9a1d13;
+  --danger-solid-text: #ffffff;
   --warn-text: #8a5a00;
+  --warn-strong: #5e4a00;
   --warn-bg: #fffaeb;
+  --warn-bg-2: #fff4d6;
   --warn-line: #eedc9c;
   --ok-text: #2f7a3e;
+  --ok-strong: #24663a;
   --ok-bg: #f1f8f2;
+  --ok-bg-2: #eef6ef;
   --ok-line: #cfe6d4;
+  /* Thông báo nhỏ (toast): khối mực đậm nổi trên nền */
+  --toast-bg: #1d1d1b;
+  --toast-text: #ffffff;
+  --toast-line: transparent;
+  --toast-muted: rgba(255, 255, 255, 0.75);
+  --toast-hover: rgba(255, 255, 255, 0.12);
+  --toast-accent: var(--hl);
+  --toast-error-bg: #8f2318;
+  /* Đồ thị (canvas đọc các biến này lúc vẽ: web/src/graph/colors.ts) */
+  --graph-bg: #fcfbf8;
+  --graph-dot: #e9e6de;
+  --graph-ink: #1d1d1b;
+  --graph-edge: #c9c6bd;
+  --graph-edge-2: #8f8b80;
+  --graph-sel: var(--hl);
+  /* Trang PDF luôn là giấy trắng, mực đen (kể cả ở theme Tối, trừ khi bật "Làm tối trang PDF") */
+  --page-ink: #1d1d1b;
+  --page-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 6px 18px rgba(0, 0, 0, 0.07);
   /* Chữ */
   --font: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", Arial, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", monospace;
@@ -59,6 +145,317 @@
   --muted: var(--text-2);
   --accent-weak: var(--sel);
   color-scheme: light;
+}
+
+/*
+ * Theme Tối: thiết kế riêng, không đảo màu theme Sáng. Nền đen ấm, bề mặt nổi (menu, khung nổi) sáng hơn nền,
+ * chữ trắng ngà; nút chính là "mực sáng"; cột icon dùng bản đậm của màu nhấn (đỡ chói).
+ */
+:root[data-theme="dark"],
+.theme-preview[data-theme="dark"] {
+  --canvas: #1b1a18;
+  --panel: #23221f;
+  --tabs-bg: #23221f;
+  --viewer-bg: #121110;
+  --raised: #302f2b;
+  --pop: #2b2a26;
+  --pop-line: #45433e;
+  --pop-hover: #36352f;
+  --pop-btn: #36352f;
+  --pop-btn-hover: #42403b;
+  --text: #edebe5;
+  --text-2: #b5b2a9;
+  --text-3: #a6a399;
+  --line: #34322e;
+  --line-2: #2b2a27;
+  --line-strong: #4a4843;
+  --rail-bg: var(--hl-strong);
+  --rail-fg: #1b1a18;
+  --rail-active-bg: #1b1a18;
+  --rail-active-fg: var(--hl);
+  --sel: var(--hl-dark-tint);
+  --sel-line: var(--hl-dark-line);
+  --sel-hover: var(--hl-dark-hover);
+  --text-sel: var(--hl-dark-line);
+  --accent: #edebe5;
+  --accent-hover: #ffffff;
+  --accent-press: #d6d3cb;
+  --accent-text: #1b1a18;
+  --active-bg: var(--hl-strong);
+  --active-fg: #1b1a18;
+  --focus: #edebe5;
+  --btn-bg: #262522;
+  --btn-line: #45433e;
+  --btn-hover-bg: #2e2d29;
+  --btn-hover-line: #5c5a53;
+  --btn-press-bg: #34332f;
+  --hover: rgba(237, 235, 229, 0.07);
+  --press: rgba(237, 235, 229, 0.12);
+  --hover-solid: #22211e;
+  --row-hover: rgba(237, 235, 229, 0.05);
+  --tint-soft: rgba(237, 235, 229, 0.04);
+  --code-tint: rgba(237, 235, 229, 0.08);
+  --dash-hover: #6d6a62;
+  --th-bg: #201f1c;
+  --code-bg: #2d2c28;
+  --pre-bg: #23221f;
+  --toggle-off: #6d6a62;
+  --toggle-thumb: #edebe5;
+  --toggle-thumb-on: #1b1a18;
+  --dot-ring: rgba(237, 235, 229, 0.32);
+  --scroll-thumb: #4a4843;
+  --scroll-thumb-hover: #625f58;
+  --scrim: rgba(0, 0, 0, 0.5);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23b5b2a9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --danger: #ff8a7a;
+  --danger-bg: #3a1f1b;
+  --danger-bg-2: #45231e;
+  --danger-line: #6b3229;
+  --danger-line-hover: #8a4236;
+  --danger-strong: #ffb4a8;
+  --danger-solid: #c4321f;
+  --danger-solid-hover: #d63d29;
+  --danger-solid-text: #ffffff;
+  --warn-text: #f0c060;
+  --warn-strong: #f5d27e;
+  --warn-bg: #2f2814;
+  --warn-bg-2: #3a3015;
+  --warn-line: #5c4a1f;
+  --ok-text: #7fd08c;
+  --ok-strong: #95dca0;
+  --ok-bg: #1b2b1e;
+  --ok-bg-2: #1f3322;
+  --ok-line: #2f5a37;
+  --toast-bg: #3a3935;
+  --toast-text: #f3f2ee;
+  --toast-line: #57554f;
+  --toast-error-bg: #6b2218;
+  --graph-bg: #1e1d1a;
+  --graph-dot: #2e2d29;
+  --graph-ink: #edebe5;
+  --graph-edge: #4b4944;
+  --graph-edge-2: #8a877e;
+  --graph-sel: var(--hl-strong);
+  --page-shadow: 0 1px 3px rgba(0, 0, 0, 0.6), 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+/* Theme Giấy ngà: nền giấy ấm, chữ nâu mực, đường kẻ ấm (đọc lâu đỡ mỏi mắt). */
+:root[data-theme="sepia"],
+.theme-preview[data-theme="sepia"] {
+  --canvas: #fbf6ea;
+  --panel: #f3ebd9;
+  --tabs-bg: #f3ebd9;
+  --viewer-bg: #e4d9c1;
+  --raised: #fdf9f0;
+  --pop: #fdf9f0;
+  --pop-line: #e6dcc6;
+  --pop-hover: #f3ebd9;
+  --pop-btn: #f3ebd9;
+  --pop-btn-hover: #e9dfc8;
+  --text: #3b2f20;
+  --text-2: #6b5a43;
+  --text-3: #76644c;
+  --line: #e6dcc6;
+  --line-2: #ede4d1;
+  --line-strong: #d2c5aa;
+  --rail-active-bg: #3b2f20;
+  --accent: #3b2f20;
+  --accent-hover: #4d3f2c;
+  --accent-press: #2a2116;
+  --accent-text: #fbf6ea;
+  --active-bg: #3b2f20;
+  --focus: #3b2f20;
+  --btn-bg: #fdf9f0;
+  --btn-line: #d9cdb3;
+  --btn-hover-bg: #f6efe0;
+  --btn-hover-line: #cbbd9f;
+  --btn-press-bg: #ece3cf;
+  --hover: rgba(59, 47, 32, 0.07);
+  --press: rgba(59, 47, 32, 0.12);
+  --hover-solid: #f7f0e2;
+  --row-hover: rgba(59, 47, 32, 0.05);
+  --tint-soft: rgba(59, 47, 32, 0.035);
+  --code-tint: rgba(59, 47, 32, 0.06);
+  --dash-hover: #b3a587;
+  --th-bg: #f7f0e1;
+  --code-bg: #efe6d2;
+  --pre-bg: #f6efdf;
+  --toggle-off: #94866c;
+  --scroll-thumb: #d6c9ad;
+  --scroll-thumb-hover: #bfb091;
+  --scrim: rgba(59, 47, 32, 0.2);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%236b5a43' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --danger: #a8281a;
+  --danger-bg: #fbefe8;
+  --danger-bg-2: #f9e6de;
+  --danger-line: #ecc9bc;
+  --danger-line-hover: #dfa797;
+  --danger-strong: #7a2014;
+  --danger-solid: #a8281a;
+  --danger-solid-hover: #8f2115;
+  --warn-text: #7d5300;
+  --warn-strong: #5a4300;
+  --warn-bg: #fbf2d8;
+  --warn-bg-2: #f8ecc8;
+  --warn-line: #e5d08f;
+  --ok-text: #2c6e37;
+  --ok-strong: #23602f;
+  --ok-bg: #eef3e3;
+  --ok-bg-2: #e8f0dc;
+  --ok-line: #cadcbf;
+  --toast-bg: #3b2f20;
+  --toast-text: #fbf6ea;
+  --graph-bg: #f8f2e5;
+  --graph-dot: #e6dcc6;
+  --graph-ink: #3b2f20;
+  --graph-edge: #cfc2a7;
+  --graph-edge-2: #94866b;
+  --page-shadow: 0 1px 3px rgba(59, 47, 32, 0.16), 0 6px 18px rgba(59, 47, 32, 0.1);
+  --shadow-pop: 0 12px 32px rgba(59, 47, 32, 0.16), 0 2px 6px rgba(59, 47, 32, 0.08);
+}
+
+/*
+ * Theme Tương phản cao: nền trắng, chữ đen tuyền, đường kẻ và viền đạt tối thiểu 3:1, vòng focus 3px; dòng đang
+ * chọn có thêm viền đậm (không chỉ dựa vào màu); trang PDF có viền.
+ */
+:root[data-theme="contrast"],
+.theme-preview[data-theme="contrast"] {
+  --panel: #f1f1f1;
+  --tabs-bg: #f1f1f1;
+  --viewer-bg: #cfcfcf;
+  --pop-line: #000000;
+  --pop-hover: #e8e8e8;
+  --pop-btn: #f1f1f1;
+  --pop-btn-hover: #dcdcdc;
+  --text: #000000;
+  --text-2: #1f1f1f;
+  --text-3: #333333;
+  --line: #767676;
+  --line-2: #858585;
+  --line-strong: #000000;
+  --rail-fg: #000000;
+  --rail-active-bg: #000000;
+  --sel-line: #000000;
+  --accent: #000000;
+  --accent-hover: #262626;
+  --accent-press: #000000;
+  --active-bg: #000000;
+  --focus: #000000;
+  --focus-width: 3px;
+  --btn-line: #000000;
+  --btn-hover-bg: #ebebeb;
+  --btn-hover-line: #000000;
+  --btn-press-bg: #dcdcdc;
+  --hover: rgba(0, 0, 0, 0.08);
+  --press: rgba(0, 0, 0, 0.15);
+  --hover-solid: #efefef;
+  --row-hover: rgba(0, 0, 0, 0.08);
+  --tint-soft: rgba(0, 0, 0, 0.05);
+  --code-tint: rgba(0, 0, 0, 0.08);
+  --dash-hover: #000000;
+  --th-bg: #f1f1f1;
+  --code-bg: #ececec;
+  --pre-bg: #f5f5f5;
+  --toggle-off: #595959;
+  --dot-ring: rgba(0, 0, 0, 0.65);
+  --scroll-thumb: #767676;
+  --scroll-thumb-hover: #4d4d4d;
+  --scrim: rgba(0, 0, 0, 0.35);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23000000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --danger: #a3000b;
+  --danger-bg: #fff0f0;
+  --danger-bg-2: #ffe3e3;
+  --danger-line: #a3000b;
+  --danger-line-hover: #7a0008;
+  --danger-strong: #7a0008;
+  --danger-solid: #a3000b;
+  --danger-solid-hover: #7a0008;
+  --warn-text: #6b4400;
+  --warn-strong: #4d3100;
+  --warn-bg: #fff6d9;
+  --warn-bg-2: #ffefbf;
+  --warn-line: #6b4400;
+  --ok-text: #145c25;
+  --ok-strong: #0e4a1d;
+  --ok-bg: #eef8f0;
+  --ok-bg-2: #e3f3e7;
+  --ok-line: #145c25;
+  --toast-bg: #000000;
+  --toast-text: #ffffff;
+  --toast-muted: #ffffff;
+  --toast-error-bg: #7a0008;
+  --graph-bg: #ffffff;
+  --graph-dot: #d6d6d6;
+  --graph-ink: #000000;
+  --graph-edge: #8c8c8c;
+  --graph-edge-2: #4d4d4d;
+  --page-ink: #000000;
+  --page-shadow: 0 0 0 1px #000000;
+  --shadow-pop: 0 0 0 1px #000000, 0 12px 32px rgba(0, 0, 0, 0.25);
+}
+
+/* Màu nhấn khác (Cài đặt → Giao diện). Bản "dark" dùng cho theme Tối. */
+:root[data-accent="pink"],
+.accent-swatch[data-accent="pink"] {
+  --hl: #ff8fb8;
+  --hl-strong: #e07a9f;
+  --hl-tint: #ffe6f0;
+  --hl-line: #f3a9c6;
+  --hl-hover: #ffcadf;
+  --hl-text-sel: #ffc2d8;
+  --hl-dark-tint: #44222f;
+  --hl-dark-line: #74364d;
+  --hl-dark-hover: #552a3a;
+}
+:root[data-accent="green"],
+.accent-swatch[data-accent="green"] {
+  --hl: #7ed98b;
+  --hl-strong: #5fbf6e;
+  --hl-tint: #dff5e2;
+  --hl-line: #9fd9a8;
+  --hl-hover: #c8eecd;
+  --hl-text-sel: #b8eac0;
+  --hl-dark-tint: #1f3a25;
+  --hl-dark-line: #33603d;
+  --hl-dark-hover: #26472d;
+}
+:root[data-accent="blue"],
+.accent-swatch[data-accent="blue"] {
+  --hl: #7cc4ff;
+  --hl-strong: #5aaee8;
+  --hl-tint: #dcefff;
+  --hl-line: #9ccbf0;
+  --hl-hover: #c6e5ff;
+  --hl-text-sel: #b5dcff;
+  --hl-dark-tint: #1b3247;
+  --hl-dark-line: #2f5577;
+  --hl-dark-hover: #213c55;
+}
+:root[data-accent="orange"],
+.accent-swatch[data-accent="orange"] {
+  --hl: #ffa94d;
+  --hl-strong: #e8913c;
+  --hl-tint: #ffe9d1;
+  --hl-line: #f2c08a;
+  --hl-hover: #ffdbb3;
+  --hl-text-sel: #ffd0a0;
+  --hl-dark-tint: #45301b;
+  --hl-dark-line: #774f27;
+  --hl-dark-hover: #553a20;
+}
+:root[data-accent="purple"],
+.accent-swatch[data-accent="purple"] {
+  --hl: #b7a6ff;
+  --hl-strong: #9b88f0;
+  --hl-tint: #f0ebff;
+  --hl-line: #c2b5f2;
+  --hl-hover: #ddd4ff;
+  --hl-text-sel: #d2c7ff;
+  --hl-dark-tint: #2c2647;
+  --hl-dark-line: #4a4078;
+  --hl-dark-hover: #362e57;
 }
 
 * {
@@ -95,12 +492,12 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: var(--focus-width) solid var(--focus);
   outline-offset: 2px;
 }
 
 ::selection {
-  background: #ffe27a;
+  background: var(--text-sel);
   color: var(--text);
 }
 
@@ -109,13 +506,13 @@ button {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cdcac0;
+  background: var(--scroll-thumb);
   border-radius: 8px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #aeaa9f;
+  background-color: var(--scroll-thumb-hover);
 }
 
 .i {
@@ -175,11 +572,11 @@ code {
     color var(--fast) var(--ease);
 }
 .btn:hover:not(:disabled) {
-  background: #f3f2ee;
-  border-color: #cfccc2;
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-line);
 }
 .btn:active:not(:disabled) {
-  background: #ebe9e3;
+  background: var(--btn-press-bg);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -195,7 +592,7 @@ code {
   border-color: var(--accent-hover);
 }
 .btn.is-primary:active:not(:disabled) {
-  background: #000;
+  background: var(--accent-press);
 }
 .btn.is-danger {
   color: var(--danger);
@@ -203,16 +600,16 @@ code {
 }
 .btn.is-danger:hover:not(:disabled) {
   background: var(--danger-bg);
-  border-color: #e6a69d;
+  border-color: var(--danger-line-hover);
 }
 .btn.is-danger-solid {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+  color: var(--danger-solid-text);
 }
 .btn.is-danger-solid:hover:not(:disabled) {
-  background: #9a1d13;
-  border-color: #9a1d13;
+  background: var(--danger-solid-hover);
+  border-color: var(--danger-solid-hover);
 }
 .btn.is-small {
   height: 28px;
@@ -337,7 +734,7 @@ code {
 .pr-model-select {
   appearance: none;
   padding-right: 30px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%235c5a53' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: var(--chev);
   background-repeat: no-repeat;
   background-position: right 9px center;
   background-size: 14px;
@@ -472,17 +869,17 @@ input::placeholder {
   gap: 5px;
   padding: 2px 9px;
   border-radius: 999px;
-  background: #eef6ef;
-  color: #24663a;
+  background: var(--ok-bg-2);
+  color: var(--ok-strong);
   font-size: 12px;
   line-height: 1.5;
 }
 .badge.is-warn {
-  background: #fff4d6;
+  background: var(--warn-bg-2);
   color: var(--warn-text);
 }
 .badge.is-bad {
-  background: #fdecea;
+  background: var(--danger-bg-2);
   color: var(--danger);
 }
 
@@ -492,7 +889,7 @@ input::placeholder {
   border: 1px solid var(--warn-line);
   border-radius: 9px;
   background: var(--warn-bg);
-  color: #5e4a00;
+  color: var(--warn-strong);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -502,7 +899,7 @@ input::placeholder {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--c, #e7e5de);
+  background: var(--c, var(--line));
   box-shadow: inset 0 0 0 1.5px var(--text);
   flex: none;
 }
@@ -687,9 +1084,9 @@ input::placeholder {
   min-width: 230px;
   max-width: 360px;
   padding: 5px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--pop-line);
   border-radius: 10px;
-  background: var(--canvas);
+  background: var(--pop);
   box-shadow: var(--shadow-pop);
   animation: pr-pop-in var(--fast) var(--ease);
 }
@@ -725,11 +1122,11 @@ input::placeholder {
   color: var(--text-2);
 }
 .menu-item:hover:not(:disabled) {
-  background: var(--panel);
+  background: var(--pop-hover);
 }
 .menu-item:focus-visible {
   outline: none;
-  background: var(--panel);
+  background: var(--pop-hover);
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 .menu-item:disabled {
@@ -807,7 +1204,7 @@ input::placeholder {
 }
 .swatch.is-active {
   box-shadow:
-    0 0 0 2px var(--canvas),
+    0 0 0 2px var(--pop),
     0 0 0 4px var(--accent);
 }
 
@@ -833,7 +1230,7 @@ input::placeholder {
   width: 36px;
   height: 20px;
   border-radius: 999px;
-  background: #8f8b80;
+  background: var(--toggle-off);
   flex: none;
   transition: background-color var(--mid) var(--ease);
 }
@@ -844,18 +1241,21 @@ input::placeholder {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--toggle-thumb);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform var(--mid) var(--ease);
+  transition:
+    transform var(--mid) var(--ease),
+    background-color var(--mid) var(--ease);
 }
 .toggle input:checked + .toggle-track {
   background: var(--accent);
 }
 .toggle input:checked + .toggle-track .toggle-thumb {
   transform: translateX(16px);
+  background: var(--toggle-thumb-on);
 }
 .toggle input:focus-visible + .toggle-track {
-  outline: 2px solid var(--focus);
+  outline: var(--focus-width) solid var(--focus);
   outline-offset: 2px;
 }
 .toggle.is-compact {
@@ -911,7 +1311,7 @@ input::placeholder {
   color: var(--text);
 }
 .seg button.is-active {
-  background: var(--canvas);
+  background: var(--raised);
   color: var(--text);
   font-weight: 600;
   box-shadow:
@@ -919,7 +1319,7 @@ input::placeholder {
     0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-/* Trạng thái Claude Code. */
+/* Trạng thái chương trình AI (Claude Code, Codex). */
 .status-box {
   display: flex;
   align-items: flex-start;
@@ -958,7 +1358,7 @@ input::placeholder {
 .status-box code {
   padding: 0 4px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--code-tint);
   font-size: 0.92em;
 }
 .status-path {
@@ -996,11 +1396,11 @@ button.plan-foot {
   cursor: pointer;
 }
 .plan-foot.is-bad {
-  background: #fdecea;
+  background: var(--danger-bg-2);
   color: var(--danger);
 }
 .plan-foot.is-warn {
-  background: #fff4d6;
+  background: var(--warn-bg-2);
   color: var(--warn-text);
 }
 .meter {
@@ -1037,29 +1437,31 @@ button.plan-foot {
   max-width: min(600px, 92vw);
   padding: 9px 8px 9px 14px;
   border-radius: 10px;
-  background: #1d1d1b;
-  color: #fff;
+  background: var(--toast-bg);
+  color: var(--toast-text);
   font-size: 13px;
   line-height: 1.45;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  box-shadow:
+    0 0 0 1px var(--toast-line),
+    0 10px 30px rgba(0, 0, 0, 0.25);
   pointer-events: auto;
   animation: pr-toast-in var(--mid) var(--ease);
 }
 .toast > .i {
-  color: #ffd23f;
+  color: var(--toast-accent);
 }
 .toast.is-error {
-  background: #8f2318;
+  background: var(--toast-error-bg);
 }
 .toast.is-error > .i {
-  color: #fff;
+  color: var(--toast-text);
 }
 .toast-action {
   padding: 2px 4px;
   border: 0;
   border-radius: 5px;
   background: none;
-  color: #ffd23f;
+  color: var(--toast-accent);
   font-weight: 600;
   white-space: nowrap;
   text-decoration: underline;
@@ -1067,7 +1469,7 @@ button.plan-foot {
   cursor: pointer;
 }
 .toast.is-error .toast-action {
-  color: #fff;
+  color: var(--toast-text);
 }
 .toast-x {
   display: grid;
@@ -1077,16 +1479,16 @@ button.plan-foot {
   border: 0;
   border-radius: 6px;
   background: none;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--toast-muted);
   cursor: pointer;
   flex: none;
 }
 .toast-x:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--toast-hover);
+  color: var(--toast-text);
 }
 .toast :focus-visible {
-  outline-color: #ffd23f;
+  outline-color: var(--toast-accent);
 }
 
 .pr-muted {
@@ -1195,7 +1597,7 @@ button.plan-foot {
   min-width: 96px;
 }
 .tab:hover:not(.is-active) {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--row-hover);
   color: var(--text);
 }
 .tab.is-active {
@@ -1363,10 +1765,10 @@ button.plan-foot {
   transition: background-color var(--fast) var(--ease);
 }
 .tree-item:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--row-hover);
 }
 .tree-item.is-selected {
-  background: var(--canvas);
+  background: var(--raised);
   box-shadow: 0 0 0 1px var(--line);
   font-weight: 600;
 }
@@ -1466,8 +1868,8 @@ button.plan-foot {
     background-color var(--fast) var(--ease);
 }
 .tree-new:hover {
-  border-color: #b9b5aa;
-  background: rgba(0, 0, 0, 0.03);
+  border-color: var(--dash-hover);
+  background: var(--tint-soft);
   color: var(--text);
 }
 .tree-input {
@@ -1610,7 +2012,7 @@ button.crumb:hover {
   height: 32px;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  background: #fbfaf7;
+  background: var(--th-bg);
   flex: none;
 }
 .th-cell {
@@ -1647,7 +2049,7 @@ button.crumb:hover {
   cursor: default;
 }
 .table-body .tr:hover {
-  background: #faf9f6;
+  background: var(--hover-solid);
 }
 .table-body .tr.is-selected {
   background: var(--sel);
@@ -1745,7 +2147,7 @@ button.crumb:hover {
   place-items: center;
   border: 2px dashed var(--accent);
   border-radius: 12px;
-  background: rgba(255, 243, 176, 0.86);
+  background: color-mix(in srgb, var(--sel) 86%, transparent);
   pointer-events: none;
   animation: pr-fade-in var(--fast) var(--ease);
 }
@@ -1878,7 +2280,7 @@ button.pv-graph:hover {
   display: block;
   width: 100%;
   height: auto;
-  background: #fcfbf8;
+  background: var(--graph-bg);
 }
 .pv-cap {
   display: block;
@@ -1975,12 +2377,25 @@ button.pv-graph:hover {
   display: block;
   width: 100%;
 }
+/* Đồ thị nhỏ (SVG): màu theo theme. */
+.mini-edge {
+  stroke: var(--graph-edge);
+}
+.mini-edge.is-inner {
+  stroke: var(--graph-edge-2);
+}
+.mini-paper {
+  fill: var(--graph-ink);
+}
+.mini-concept {
+  stroke: var(--graph-ink);
+}
 .mini-label {
   fill: var(--text);
   font-size: 11.5px;
   font-weight: 500;
   paint-order: stroke;
-  stroke: #fff;
+  stroke: var(--graph-bg);
   stroke-width: 4px;
   stroke-linejoin: round;
 }
@@ -2151,6 +2566,9 @@ button.pv-graph:hover {
 .set-body > .status-box {
   margin-top: 14px;
 }
+.set-body > .status-box + .status-box {
+  margin-top: 10px;
+}
 .set-body > .set-row {
   margin-top: 12px;
 }
@@ -2193,6 +2611,164 @@ button.pv-graph:hover {
   font-size: 12.5px;
   line-height: 1.55;
 }
+/* Cài đặt → Giao diện: thẻ theme (hình xem trước dùng chung biến màu thật) và ô màu nhấn. */
+.theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 560px;
+}
+.theme-card,
+.accent-swatch {
+  position: relative;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    border-color var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease);
+}
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 6px 7px;
+  border-radius: 10px;
+}
+.theme-card:hover,
+.accent-swatch:hover {
+  border-color: var(--line-strong);
+}
+.theme-card:has(input:checked),
+.accent-swatch:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.theme-card:has(input:focus-visible),
+.accent-swatch:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 2px;
+}
+/* Ô radio thật vẫn nhận bàn phím (Tab vào nhóm, mũi tên để đổi), chỉ ẩn hình. */
+.theme-card input,
+.accent-swatch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.theme-preview {
+  display: grid;
+  grid-template-columns: 12px 32% 1fr;
+  height: 62px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+.tp-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 6px;
+  background: var(--rail-bg);
+}
+.tp-rail-btn {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--rail-fg);
+  opacity: 0.5;
+}
+.tp-rail-btn.is-active {
+  background: var(--rail-active-bg);
+  opacity: 1;
+}
+.tp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 5px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.tp-row {
+  height: 6px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.tp-row.is-sel {
+  background: var(--sel);
+  box-shadow: inset 0 0 0 1px var(--sel-line);
+}
+.tp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px;
+}
+.tp-line {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-3);
+  opacity: 0.55;
+}
+.tp-line.is-title {
+  width: 72%;
+  height: 6px;
+  background: var(--text);
+  opacity: 1;
+}
+.tp-line.is-short {
+  width: 52%;
+}
+.tp-btn {
+  width: 32px;
+  height: 9px;
+  margin-top: auto;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.theme-name {
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+}
+.theme-card:has(input:checked) .theme-name,
+.accent-swatch:has(input:checked) {
+  font-weight: 600;
+}
+/* Lưới 3 × 2: sáu màu chia đều hai hàng ở mọi ngôn ngữ (dải xuống dòng tự do thì màu cuối đứng lẻ một hàng). */
+.accent-swatches {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 420px;
+}
+.accent-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 13px 0 8px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+.accent-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--hl);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16);
+}
+:root[data-theme="dark"] .accent-dot {
+  background: var(--hl-strong);
+}
 .set-path {
   display: flex;
   flex-wrap: wrap;
@@ -2229,6 +2805,139 @@ button.pv-graph:hover {
 }
 .set-inline-form .input {
   flex: 1;
+}
+.set-note {
+  margin: 7px 0 0;
+  font-size: 13.5px;
+}
+
+/* Dùng trên iPad: mã QR, mã ghép nối, máy đã ghép nối. */
+.set-control > .input.is-port {
+  width: 110px;
+  font-family: var(--mono);
+}
+.remote-steps {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.remote-steps li + li {
+  margin-top: 3px;
+}
+.status-box a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.set-body > .pair-card {
+  margin-top: 14px;
+}
+.pair-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+.qr {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pair-steps {
+  display: flex;
+  flex: 1 1 300px;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding-left: 22px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.pair-steps > li::marker {
+  font-weight: 700;
+}
+.pair-url {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.pair-url code {
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--sel);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pair-code {
+  margin: 4px 0 2px;
+  font-family: var(--mono);
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.pair-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.pair-meta code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.pair-locked {
+  margin: 6px 0 2px;
+  color: var(--danger);
+  font-weight: 600;
+}
+.remote-tips {
+  margin-top: 12px;
+}
+.device-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.device-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+.device-list li:last-child {
+  border-bottom: 0;
+}
+.device-list li > .i {
+  color: var(--text-2);
+}
+.device-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.device-text span {
+  color: var(--text-2);
+  font-size: 12.5px;
 }
 
 /* ---------- Màn hình Đồ thị ---------- */
@@ -2279,10 +2988,10 @@ button.pv-graph:hover {
   -webkit-box-orient: vertical;
 }
 .scope-paper:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--row-hover);
 }
 .scope-paper.is-selected {
-  background: var(--canvas);
+  background: var(--raised);
   box-shadow: 0 0 0 1px var(--line);
   font-weight: 600;
 }
@@ -2333,8 +3042,8 @@ button.pv-graph:hover {
   position: relative;
   flex: 1;
   min-height: 0;
-  background-color: #fcfbf8;
-  background-image: radial-gradient(#e9e6de 1px, transparent 1px);
+  background-color: var(--graph-bg);
+  background-image: radial-gradient(var(--graph-dot) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 .graph-canvas-wrap {
@@ -2346,6 +3055,8 @@ button.pv-graph:hover {
   width: 100%;
   height: 100%;
   outline: none;
+  /* Canvas tự xử lý kéo một ngón và chụm hai ngón (iPad). */
+  touch-action: none;
 }
 .graph-canvas:focus-visible {
   box-shadow: inset 0 0 0 2px var(--focus);
@@ -2358,7 +3069,7 @@ button.pv-graph:hover {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(252, 251, 248, 0.9);
+  background: color-mix(in srgb, var(--graph-bg) 90%, transparent);
 }
 .graph-overlay.is-plain {
   background: none;
@@ -2376,7 +3087,7 @@ button.pv-graph:hover {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.94);
+  background: color-mix(in srgb, var(--canvas) 94%, transparent);
   color: var(--text-2);
   font-size: 12px;
 }
@@ -2390,7 +3101,7 @@ button.pv-graph:hover {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--c, #e7e5de);
+  background: var(--c, var(--line));
   box-shadow: inset 0 0 0 1.5px var(--text);
   flex: none;
 }
@@ -2401,13 +3112,13 @@ button.pv-graph:hover {
   box-shadow: none;
 }
 .legend-dot.is-paper.is-hollow {
-  background: #fff;
+  background: var(--graph-bg);
   box-shadow: inset 0 0 0 3px var(--text);
 }
 .legend-line {
   width: 18px;
   height: 0;
-  border-top: 1.5px dashed #8f8b80;
+  border-top: 1.5px dashed var(--graph-edge-2);
 }
 
 .graph-side {
@@ -2633,8 +3344,8 @@ button.pv-graph:hover {
 }
 .chip-btn:hover:not(:disabled),
 .pr-chip-btn:hover:not(:disabled) {
-  border-color: #cfccc2;
-  background: #faf9f6;
+  border-color: var(--btn-hover-line);
+  background: var(--hover-solid);
 }
 .chip-btn:disabled,
 .pr-chip-btn:disabled {
@@ -2787,17 +3498,17 @@ button.pv-graph:hover {
   color: var(--text);
 }
 .tool.is-active {
-  background: var(--accent);
-  color: var(--rail-active-fg);
+  background: var(--active-bg);
+  color: var(--active-fg);
 }
 .color-dot {
   width: 20px;
   height: 20px;
   margin: 0 3px;
   padding: 0;
-  border: 2px solid #fff;
+  border: 2px solid var(--canvas);
   border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 0 1px var(--dot-ring);
   cursor: pointer;
   flex: none;
   transition: transform var(--fast) var(--ease);
@@ -2854,10 +3565,27 @@ button.pv-graph:hover {
 .viewer-container .pdfViewer {
   padding: 14px 0 28px;
 }
+/* Trang PDF luôn là giấy trắng: viền chọn, ô chữ... trên trang dùng màu mực, không theo theme. */
 .viewer-container .pdfViewer .page {
-  box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.12),
-    0 6px 18px rgba(0, 0, 0, 0.07);
+  --accent: var(--page-ink);
+  --focus: var(--page-ink);
+  box-shadow: var(--page-shadow);
+}
+/* Trang PDF theo theme (Cài đặt → Giao diện): chỉ đổi cách hiển thị; file PDF, bản xuất, ảnh trang gửi AI giữ nguyên. */
+:root[data-page-tone="dark"] .viewer-container .pdfViewer .page {
+  /* Đảo sáng tối nhưng giữ màu (hue-rotate), không dùng đen tuyền và trắng tuyền; chú thích trên trang đổi theo. */
+  filter: invert(0.88) hue-rotate(180deg);
+}
+/* ::before vì pdf.js đã dùng ::after của trang cho biểu tượng đang tải (ẩn khi tải xong).
+   Lớp tông nằm trên hình trang và lớp chữ, dưới lớp chú thích (.pr-layer, z-index 3) nên chú thích giữ màu. */
+:root[data-page-tone="sepia"] .viewer-container .pdfViewer .page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #f4e8cf;
+  mix-blend-mode: multiply;
+  pointer-events: none;
 }
 .viewer-loading {
   position: absolute;
@@ -2904,7 +3632,7 @@ button.pv-graph:hover {
   transition: background-color var(--fast) var(--ease);
 }
 .sidebar-resize:hover {
-  background: rgba(255, 210, 63, 0.6);
+  background: color-mix(in srgb, var(--hl) 60%, transparent);
 }
 .sidebar-tabs {
   display: flex;
@@ -3158,9 +3886,9 @@ button.pv-graph:hover {
   position: fixed;
   z-index: 1000;
   padding: 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--pop-line);
   border-radius: 12px;
-  background: var(--canvas);
+  background: var(--pop);
   box-shadow: var(--shadow-pop);
   animation: pr-pop-in var(--fast) var(--ease);
 }
@@ -3190,7 +3918,7 @@ button.pv-graph:hover {
   padding: 0 10px;
   border: 0;
   border-radius: 7px;
-  background: var(--panel);
+  background: var(--pop-btn);
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
@@ -3199,7 +3927,7 @@ button.pv-graph:hover {
   transition: background-color var(--fast) var(--ease);
 }
 .pr-pop-btn:hover {
-  background: #ebe9e3;
+  background: var(--pop-btn-hover);
 }
 .pr-pop-btn > .i {
   color: var(--text-2);
@@ -3263,9 +3991,9 @@ button.pv-graph:hover {
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 2px solid #fff;
+  border: 2px solid var(--pop);
   border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 0 1px var(--dot-ring);
   cursor: pointer;
   flex: none;
   transition: transform var(--fast) var(--ease);
@@ -3384,7 +4112,7 @@ button.pv-graph:hover {
   border: 1px solid var(--danger-line);
   border-radius: 9px;
   background: var(--danger-bg);
-  color: #7e1f14;
+  color: var(--danger-strong);
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -3533,7 +4261,7 @@ button.pv-graph:hover {
   transition: background-color var(--fast) var(--ease);
 }
 .pr-cite:hover {
-  background: #ffe98a;
+  background: var(--sel-hover);
 }
 .pr-cite.is-demo {
   cursor: default;
@@ -3581,8 +4309,14 @@ button.pv-graph:hover {
   white-space: nowrap;
 }
 .pr-model-note {
+  flex: 1;
   color: var(--warn-text);
   white-space: normal;
+}
+/* Có dòng nhắc đổi model: ô chọn giữ đủ bề rộng, dòng nhắc chiếm phần còn lại và xuống dòng
+   (không thì ô chọn bị co về 0 và nằm đè lên chữ). */
+.pr-model-row > .pr-model:not(:last-child) {
+  flex: none;
 }
 
 /* ---------- Nội dung Markdown (câu trả lời, ghi chú) ---------- */
@@ -3637,12 +4371,12 @@ button.pv-graph:hover {
 .markdown code {
   font-family: var(--mono);
   font-size: 0.9em;
-  background: #f1f0eb;
+  background: var(--code-bg);
   padding: 0.1em 0.35em;
   border-radius: 4px;
 }
 .markdown pre {
-  background: #f7f6f2;
+  background: var(--pre-bg);
   border: 1px solid var(--line-2);
   padding: 8px 10px;
   border-radius: 6px;
@@ -3861,7 +4595,7 @@ button.pv-graph:hover {
 .gp-job.is-error {
   border-color: var(--danger-line);
   background: var(--danger-bg);
-  color: #7e1f14;
+  color: var(--danger-strong);
 }
 .gp-job.is-error > .i {
   color: var(--danger);
@@ -3877,7 +4611,7 @@ button.pv-graph:hover {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fcfbf8;
+  background: var(--graph-bg);
   cursor: pointer;
   flex: none;
   transition:
@@ -4061,7 +4795,7 @@ button.pv-graph:hover {
     box-shadow var(--fast) var(--ease);
 }
 .gp-source:hover {
-  border-color: #cfccc2;
+  border-color: var(--btn-hover-line);
 }
 .gp-source.is-checked {
   border-color: var(--accent);
@@ -4148,6 +4882,392 @@ button.pv-graph:hover {
   }
 }
 
+/* ---------- iPad: nút "⋯", ngăn kéo, dải báo mất kết nối (xem web/src/touch.ts) ---------- */
+
+/* Nút "⋯" cuối dòng bài: chỉ hiện khi dùng cảm ứng (thay cho chuột phải). */
+.row-more {
+  display: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.row-more:active {
+  background: var(--press);
+}
+.title-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.graph-side-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.graph-side-head > .seg {
+  flex: 1;
+}
+.drawer-close {
+  margin: 12px 8px 0 -6px;
+}
+/* Nền mờ sau ngăn kéo cây thư mục: chạm ra ngoài để đóng. */
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  background: var(--scrim);
+}
+.finger-toggle[aria-pressed="true"],
+.finger-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.conn-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 13px;
+  line-height: 1.4;
+  flex: none;
+}
+.conn-banner > .i {
+  flex: none;
+}
+/* iPad không có nút Home: chừa chỗ cho thanh vuốt ở đáy. Dải màu vàng bên trái vẫn chạy
+   xuống tận đáy, nội dung thì dừng phía trên thanh vuốt. Trên máy tính các giá trị này là 0. */
+.app {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.rail {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+.main {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.toasts {
+  bottom: calc(20px + env(safe-area-inset-bottom));
+}
+
+/* ---------- Cảm ứng (iPad): nút đủ lớn để chạm, nút vốn chỉ hiện khi rê chuột thì luôn hiện ---------- */
+
+@media (hover: none) and (pointer: coarse) {
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  label,
+  [role="button"],
+  [role="tab"],
+  [role="option"],
+  [role="treeitem"] {
+    touch-action: manipulation;
+  }
+  /* Chạm giữ vào dòng, nút: không hiện menu "mở liên kết" của iOS. */
+  button,
+  .tree-item,
+  .table-body .tr,
+  .tab {
+    -webkit-touch-callout: none;
+  }
+  /* Chữ trong ô nhập cỡ 16px: Safari không tự phóng to cả trang khi chạm vào ô. */
+  input,
+  select,
+  textarea,
+  .input,
+  .select,
+  .zoom-select,
+  .pr-model-select,
+  .pr-input,
+  .page-input,
+  .search input,
+  .tree-input input,
+  .pv-title-edit textarea,
+  .setup-custom input,
+  .gp-topic-input {
+    font-size: 16px;
+  }
+
+  .accent-swatch {
+    height: 44px;
+    padding-right: 16px;
+  }
+  .btn {
+    height: 40px;
+    padding: 0 15px;
+  }
+  .btn.is-small {
+    height: 36px;
+    padding: 0 12px;
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .input,
+  .select,
+  .zoom-select,
+  .pr-model-select,
+  .search {
+    height: 40px;
+  }
+  .menu-item {
+    min-height: 44px;
+  }
+  .menu-hint.is-key {
+    display: none;
+  }
+  .seg button {
+    height: 38px;
+  }
+  .rail-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .tabs {
+    height: 48px;
+  }
+  .tab {
+    height: 41px;
+  }
+  .tab-x {
+    width: 34px;
+    height: 34px;
+    opacity: 1;
+  }
+
+  /* Cây thư mục: dòng cao 44px; nút "⋯" và số bài luôn hiện. */
+  .tree-item,
+  .tree-new {
+    height: 44px;
+  }
+  .tree-chev {
+    width: 32px;
+    height: 32px;
+  }
+  .tree-more {
+    display: grid;
+    width: 36px;
+    height: 36px;
+  }
+  .tree-item:hover .tree-count {
+    display: inline;
+  }
+  .scope-paper {
+    min-height: 44px;
+  }
+
+  /* Danh sách bài: nút "⋯" cuối mỗi dòng. */
+  .table-body .tr {
+    position: relative;
+    height: 60px;
+    padding-right: 64px;
+  }
+  .th {
+    height: 40px;
+    padding-right: 64px;
+  }
+  .row-more {
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    display: grid;
+    translate: 0 -50%;
+  }
+
+  .pv-rename {
+    width: 36px;
+    height: 36px;
+    opacity: 1;
+  }
+
+  /* Tab đọc. Chụm hai ngón thay cho nút phóng to/thu nhỏ. */
+  .zoom-step {
+    display: none;
+  }
+  .toolbar-group {
+    height: 42px;
+  }
+  .tool {
+    width: 42px;
+    height: 42px;
+  }
+  .color-dot {
+    width: 26px;
+    height: 26px;
+    margin: 0 4px;
+  }
+  .page-input {
+    width: 50px;
+    height: 40px;
+  }
+  .sidebar-tabs button {
+    padding: 13px 4px 12px;
+  }
+  .sidebar-resize {
+    left: -12px;
+    width: 24px;
+  }
+  .pr-pop-btn {
+    height: 40px;
+    padding: 0 12px;
+  }
+  .pr-color-dot {
+    width: 28px;
+    height: 28px;
+  }
+  .swatch {
+    width: 30px;
+    height: 30px;
+  }
+  .pr-ann-actions {
+    opacity: 1;
+  }
+  .pr-tb-handle {
+    top: -17px;
+    width: 36px;
+    height: 16px;
+    opacity: 0.8;
+  }
+
+  /* PDF: ngón tay cuộn trang; trình duyệt không tự phóng to (chụm hai ngón do app xử lý). */
+  .viewer-container {
+    touch-action: pan-x pan-y;
+  }
+  /* Vẽ, tẩy: ngón tay vẫn cuộn trang, Apple Pencil vẽ. */
+  .reader.tool-ink .pr-layer,
+  .reader.tool-eraser .pr-layer,
+  .reader.tool-eraser .pr-note,
+  .reader.tool-eraser .pr-textbox,
+  .reader.tool-eraser .pr-hl-mark,
+  .reader.tool-eraser .pr-ink-path {
+    touch-action: pan-x pan-y;
+  }
+  /* Bật "Ngón tay": ngón tay vẽ, tẩy, bôi màu, không cuộn trang. */
+  .reader.finger-draw.tool-ink .pr-layer,
+  .reader.finger-draw.tool-eraser .pr-layer,
+  .reader.finger-draw.tool-eraser .pr-note,
+  .reader.finger-draw.tool-eraser .pr-textbox,
+  .reader.finger-draw.tool-eraser .pr-hl-mark,
+  .reader.finger-draw.tool-eraser .pr-ink-path,
+  .reader.finger-draw.tool-highlight .textLayer {
+    touch-action: none;
+  }
+  /* Kéo ghi chú dán và ô chữ (bằng tay cầm) bằng ngón tay. */
+  .pr-note,
+  .pr-tb-handle {
+    touch-action: none;
+  }
+}
+
+/* ---------- Màn hình dọc (iPad dựng đứng, cửa sổ hẹp): cột bên thành ngăn kéo ---------- */
+
+@media (max-width: 960px) {
+  /* Thư viện: cây thư mục trượt ra từ trái; danh sách và khung xem trước chia nhau phần còn lại. */
+  .lib {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+  .lib > .tree,
+  .graph-screen > .tree {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    width: min(300px, 85%);
+    box-shadow: var(--shadow-pop);
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition:
+      transform var(--mid) var(--ease),
+      visibility 0s linear var(--mid);
+  }
+  .lib.is-tree-open > .tree,
+  .graph-screen.is-tree-open > .tree {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--mid) var(--ease);
+  }
+  .tr {
+    grid-template-columns: minmax(0, 1fr) 104px;
+  }
+  .tr > :nth-child(2),
+  .tr > :nth-child(3) {
+    display: none;
+  }
+  /* Ô tìm kiếm xuống hàng riêng dưới tiêu đề thì giãn ra cho đủ chỗ gõ. */
+  .list-head .actions {
+    flex: 1 1 280px;
+    justify-content: flex-end;
+  }
+  .list-head .search {
+    flex: 1 1 150px;
+    width: auto;
+    max-width: 320px;
+  }
+
+  /* Tab đọc: thanh bên phủ lên PDF (PDF giữ nguyên bề rộng, khỏi vẽ lại). */
+  .reader-body {
+    position: relative;
+  }
+  .sidebar.is-drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 15;
+    width: min(460px, 92%);
+    box-shadow: var(--shadow-pop);
+  }
+
+  /* Đồ thị: cây phạm vi (trái), chi tiết và hỏi đáp (phải) là ngăn kéo. */
+  .graph-screen {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .graph-screen > .graph-side {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 25;
+    width: min(380px, 90%);
+    box-shadow: var(--shadow-pop);
+    transform: translateX(105%);
+    visibility: hidden;
+    transition:
+      transform var(--mid) var(--ease),
+      visibility 0s linear var(--mid);
+  }
+  .graph-screen.is-side-open > .graph-side {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--mid) var(--ease);
+  }
+}
+/* Rất hẹp (chia đôi màn hình iPad): bỏ khung xem trước, chạm hai lần để mở bài. */
+@media (max-width: 700px) {
+  .lib {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lib > .preview {
+    display: none;
+  }
+}
+
 /* ---------- Giảm chuyển động ---------- */
 
 @media (prefers-reduced-motion: reduce) {
@@ -4164,4 +5284,20 @@ button.pv-graph:hover {
     animation-duration: 1.6s !important;
     animation-iteration-count: infinite !important;
   }
+}
+
+/* ---------- Theme Tương phản cao: trạng thái chọn không chỉ dựa vào màu ---------- */
+
+:root[data-theme="contrast"] .table-body .tr.is-selected,
+:root[data-theme="contrast"] .tree-item.is-selected,
+:root[data-theme="contrast"] .scope-paper.is-selected,
+:root[data-theme="contrast"] .icon-btn.is-active,
+:root[data-theme="contrast"] .seg button.is-active {
+  box-shadow: inset 0 0 0 2px var(--text);
+}
+:root[data-theme="contrast"] .tab.is-active {
+  border-color: var(--text);
+}
+:root[data-theme="contrast"] .pr-cite {
+  box-shadow: inset 0 0 0 1px var(--text);
 }

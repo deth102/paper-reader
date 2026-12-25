@@ -1,3 +1,4 @@
+import { dateLocale, t } from "../../shared/i18n.ts";
 export function uid(prefix = "a"): string {
   const random = crypto.getRandomValues(new Uint32Array(2));
   return `${prefix}${Date.now().toString(36)}${random[0]!.toString(36)}${random[1]!.toString(36)}`.slice(0, 40);
@@ -17,13 +18,13 @@ export function formatRelative(iso: string): string {
   const then = new Date(iso).getTime();
   if (!Number.isFinite(then)) return "";
   const minutes = Math.round((Date.now() - then) / 60_000);
-  if (minutes < 1) return "vừa xong";
-  if (minutes < 60) return `${minutes} phút trước`;
+  if (minutes < 1) return t("vừa xong");
+  if (minutes < 60) return t("{n} phút trước", { n: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} giờ trước`;
+  if (hours < 24) return t("{n} giờ trước", { n: hours });
   const days = Math.round(hours / 24);
-  if (days < 30) return `${days} ngày trước`;
-  return new Date(iso).toLocaleDateString("vi-VN");
+  if (days < 30) return t("{n} ngày trước", { n: days });
+  return new Date(iso).toLocaleDateString(dateLocale());
 }
 
 export function formatSize(bytes: number): string {
